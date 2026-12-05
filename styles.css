@@ -1,0 +1,727 @@
+/* Gauges in this plugin's hover cards. Cards only take text rows, so host.luau puts the numbers in each
+ * row's tone ("aq p38 t60 warn") and these rules draw them. Theme variables only. */
+.wgc[data-widget^='agent-quota/'] {
+	width: 340px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'] {
+	position: relative;
+	box-sizing: border-box;
+	align-items: baseline;
+	justify-content: space-between;
+	min-height: 34px;
+	padding-top: 2px;
+	padding-bottom: 12px;
+}
+
+/* Name and percentage above the gauge's left end, reset time above its right end. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'] .wgc-k {
+	flex: 0 1 auto;
+	width: auto;
+	max-width: none;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t1);
+	font-variant-numeric: tabular-nums;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'] .wgc-plugin-v {
+	flex-shrink: 0;
+	white-space: nowrap;
+	color: var(--t3);
+	font-variant-numeric: tabular-nums;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq']::before {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 4px;
+	height: 4px;
+	border-radius: 999px;
+	background: linear-gradient(to right, var(--aq-color, var(--t3)) var(--aq-fill, 0%), var(--l2) var(--aq-fill, 0%));
+}
+
+/* The elapsed-time tick. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone*=' t']::after {
+	content: '';
+	position: absolute;
+	left: var(--aq-tick, 0%);
+	bottom: 1px;
+	width: 2px;
+	height: 10px;
+	margin-left: -1px;
+	border-radius: 1px;
+	background: var(--t2);
+}
+
+/* Long cards scroll as a whole. The rows must not scroll on their own: that would clip the header controls. */
+.wgc[data-widget^='agent-quota/'] {
+	max-height: calc(100vh - 80px) !important;
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='warn'] {
+	--aq-color: var(--warn);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='error'] {
+	--aq-color: var(--bad);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='warn']:not([data-tone~='aq']) .wgc-plugin-v,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='warn'][data-tone~='aq'] .wgc-k {
+	color: var(--warn);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'][data-tone~='error'] .wgc-k {
+	color: var(--bad);
+}
+
+/* Credit rows look alike whether or not the provider reports a total (and so gets a gauge). */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='credit']:not([data-tone~='warn']):not([data-tone~='error']) .wgc-k {
+	color: var(--t1);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='credit']:not([data-tone~='warn']) .wgc-plugin-v {
+	color: var(--t3);
+}
+
+/* Selectable sections: the row's one button covers the whole row, and the picked row (shown in the bar) gets a check. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='pick'] {
+	position: relative;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='pick'] .wgc-btn.wgc-plugin-act {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: -6px;
+	right: -6px;
+	width: auto;
+	height: auto;
+	min-width: 0;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 6px;
+	background-color: transparent;
+	font-size: 0;
+	cursor: pointer;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='pick'] .wgc-btn.wgc-plugin-act:hover {
+	background-color: color-mix(in srgb, var(--t1) 7%, transparent);
+}
+
+/* The check is drawn from borders so it takes the theme's secondary text colour, like the reset times and balances,
+   on subscription titles and credit rows alike. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked'] .wgc-btn.wgc-plugin-act::after {
+	content: '';
+	position: absolute;
+	right: 8px;
+	top: 50%;
+	width: 4px;
+	height: 9px;
+	margin-top: -6px;
+	border-right: 1.5px solid var(--t3);
+	border-bottom: 1.5px solid var(--t3);
+	transform: rotate(45deg);
+}
+
+/* Only the picked credit row moves its amount in to make room for the check; on a gauge row the check sits beside
+   the amount, above the bar. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked'][data-tone~='credit'] .wgc-plugin-v {
+	padding-right: 18px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked'][data-tone~='credit'][data-tone~='aq'] .wgc-btn.wgc-plugin-act::after {
+	top: 5px;
+	margin-top: 0;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head'][data-tone~='pick']:not(:first-child) .wgc-btn.wgc-plugin-act {
+	top: 3px;
+}
+
+/* Section titles, split by hairlines. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'] .wgc-k {
+	font-weight: 600;
+	color: var(--t1);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head']:not(:first-child) {
+	margin-top: 6px;
+	padding-top: 6px;
+	box-shadow: 0 -1px 0 var(--l2);
+}
+
+
+/* OpenGateway has no icon in Tern's set: swap its official logo in where the generic one would show. */
+#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico,
+.wgc[data-widget='agent-quota/credit'] .wgc-ico,
+[data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic {
+	background: url(icons/opengateway-light.svg) center / contain no-repeat;
+}
+
+#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico > *,
+.wgc[data-widget='agent-quota/credit'] .wgc-ico > *,
+[data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic > * {
+	visibility: hidden;
+}
+
+[data-theme='dark'] #widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico,
+[data-theme='dark'] .wgc[data-widget='agent-quota/credit'] .wgc-ico,
+[data-theme='dark'] [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic {
+	background-image: url(icons/opengateway-dark.svg);
+}
+
+/* The first row (Used | Left, refresh) sits at the right of the card's header. */
+.wgc[data-widget^='agent-quota/'] .wgc-head {
+	padding-right: 140px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] {
+	position: absolute;
+	top: 6px;
+	right: 8px;
+	display: flex;
+	align-items: center;
+	gap: 0;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+}
+
+/* Centres the buttons on the title. The repeated class outranks an attached host's older copy of this sheet,
+   whichever of the two loads last. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row.wgc-plugin-row[data-tone~='tools'] {
+	top: 9.5px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-plugin-v {
+	display: none;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act {
+	margin: 0;
+	color: var(--t3);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:nth-last-child(3) {
+	border-radius: 6px 0 0 6px;
+	background-color: var(--l2);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:nth-last-child(2) {
+	border-radius: 0 6px 6px 0;
+	background-color: var(--l2);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'][data-tone~='mode-used'] .wgc-btn.wgc-plugin-act:nth-last-child(3),
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'][data-tone~='mode-left'] .wgc-btn.wgc-plugin-act:nth-last-child(2) {
+	color: var(--t1);
+	font-weight: 600;
+	box-shadow: inset 0 0 0 1px var(--t3);
+}
+
+/* Refresh as Tern's round-arrow icon; the label stays for assistive technology. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:last-child {
+	width: 24px;
+	min-width: 24px;
+	margin-left: 6px;
+	padding: 0;
+	font-size: 0;
+}
+
+/* The arrow is repainted in the theme's text colour. The repeated class also blanks the fixed-colour image an
+   attached host's older copy of this sheet would put on the button. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row.wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:last-child {
+	position: relative;
+	background-image: none;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:last-child::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 15px;
+	height: 15px;
+	margin: -7.5px 0 0 -7.5px;
+	background: url(icons/refresh-light.svg) center / contain no-repeat;
+	filter: monochrome(var(--t1) 0);
+}
+
+/* Larger icons in the card header. */
+.wgc[data-widget^='agent-quota/'] .wgc-head .wgc-ico,
+.wgc[data-widget^='agent-quota/'] .wgc-head .wgc-ico svg {
+	width: 19px;
+	height: 19px;
+}
+
+/* Provider logos. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-claude'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-antigravity'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openrouter'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k {
+	padding-left: 23px;
+	background-repeat: no-repeat;
+	background-position: left center;
+	background-size: 17px 17px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-claude'] .wgc-k { background-image: url(icons/claude.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-antigravity'] .wgc-k { background-image: url(icons/antigravity.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openrouter'] .wgc-k { background-image: url(icons/openrouter.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k { background-image: url(icons/opengateway-light.svg); }
+/* A wide mark: keep its aspect. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k {
+	background-size: 19px auto;
+}
+
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k { background-image: url(icons/opengateway-dark.svg); }
+
+/* Every provider logo in icons/providers/, for config providers whose id (or `logo`) matches. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-alibaba-coding-plan'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-amazon-bedrock'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-anthropic'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-azure'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cerebras'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-charm-hyper'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cloudflare-ai-gateway'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cohere'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coralbricks'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepinfra'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepseek'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-devin'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-exa'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-fireworks'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gemini'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gitlab-duo'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-antigravity'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-vertex'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-helmcode'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-huggingface'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kiro'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-meta'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-minimax-code'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-modal'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nace'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-novita'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nvidia'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai-codex'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-otari'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ovhai'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-perplexity'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-poolside'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-qwen-portal'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-refuseless'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sakana'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sambanova'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-scaleway'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-siliconflow'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-snowflake'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-tavily'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-together'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-venice'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-verda'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vllm'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yolo-auto'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zhipu-coding-plan'] .wgc-k {
+	padding-left: 23px;
+	background-repeat: no-repeat;
+	background-position: left center;
+	background-size: 17px 17px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k { background-image: url(icons/providers/abliteration.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k { background-image: url(icons/providers/aiand.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-alibaba-coding-plan'] .wgc-k { background-image: url(icons/providers/alibaba-coding-plan.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-amazon-bedrock'] .wgc-k { background-image: url(icons/providers/amazon-bedrock.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-anthropic'] .wgc-k { background-image: url(icons/providers/anthropic.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k { background-image: url(icons/providers/apple-intelligence.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k { background-image: url(icons/providers/arkanecloud.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-azure'] .wgc-k { background-image: url(icons/providers/azure.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cerebras'] .wgc-k { background-image: url(icons/providers/cerebras.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-charm-hyper'] .wgc-k { background-image: url(icons/providers/charm-hyper.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k { background-image: url(icons/providers/chutes.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k { background-image: url(icons/providers/cline-pass.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cloudflare-ai-gateway'] .wgc-k { background-image: url(icons/providers/cloudflare-ai-gateway.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cohere'] .wgc-k { background-image: url(icons/providers/cohere.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k { background-image: url(icons/providers/commandcode.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coralbricks'] .wgc-k { background-image: url(icons/providers/coralbricks.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k { background-image: url(icons/providers/coreweave.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k { background-image: url(icons/providers/cursor.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepinfra'] .wgc-k { background-image: url(icons/providers/deepinfra.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepseek'] .wgc-k { background-image: url(icons/providers/deepseek.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-devin'] .wgc-k { background-image: url(icons/providers/devin.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-exa'] .wgc-k { background-image: url(icons/providers/exa.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k { background-image: url(icons/providers/factory-droid.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-fireworks'] .wgc-k { background-image: url(icons/providers/fireworks.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k { background-image: url(icons/providers/friendli.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gemini'] .wgc-k { background-image: url(icons/providers/gemini.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k { background-image: url(icons/providers/gigachat.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k { background-image: url(icons/providers/github-copilot.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gitlab-duo'] .wgc-k { background-image: url(icons/providers/gitlab-duo.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k { background-image: url(icons/providers/gmi-cloud.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google'] .wgc-k { background-image: url(icons/providers/google.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-antigravity'] .wgc-k { background-image: url(icons/providers/google-antigravity.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-vertex'] .wgc-k { background-image: url(icons/providers/google-vertex.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k { background-image: url(icons/providers/groq.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-helmcode'] .wgc-k { background-image: url(icons/providers/helmcode.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-huggingface'] .wgc-k { background-image: url(icons/providers/huggingface.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k { background-image: url(icons/providers/inception.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k { background-image: url(icons/providers/kagi.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k { background-image: url(icons/providers/kilo.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k { background-image: url(icons/providers/kimi-code.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kiro'] .wgc-k { background-image: url(icons/providers/kiro.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k { background-image: url(icons/providers/liquid.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k { background-image: url(icons/providers/llama-cpp.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k { background-image: url(icons/providers/lm-studio.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-meta'] .wgc-k { background-image: url(icons/providers/meta.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-minimax-code'] .wgc-k { background-image: url(icons/providers/minimax-code.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-modal'] .wgc-k { background-image: url(icons/providers/modal.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k { background-image: url(icons/providers/moonshot.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nace'] .wgc-k { background-image: url(icons/providers/nace.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-novita'] .wgc-k { background-image: url(icons/providers/novita.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nvidia'] .wgc-k { background-image: url(icons/providers/nvidia.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k { background-image: url(icons/providers/ollama.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k { background-image: url(icons/providers/openai.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai-codex'] .wgc-k { background-image: url(icons/providers/openai-codex.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k { background-image: url(icons/providers/opencode.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-otari'] .wgc-k { background-image: url(icons/providers/otari.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ovhai'] .wgc-k { background-image: url(icons/providers/ovhai.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k { background-image: url(icons/providers/parallel.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-perplexity'] .wgc-k { background-image: url(icons/providers/perplexity.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-poolside'] .wgc-k { background-image: url(icons/providers/poolside.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-qwen-portal'] .wgc-k { background-image: url(icons/providers/qwen-portal.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-refuseless'] .wgc-k { background-image: url(icons/providers/refuseless.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sakana'] .wgc-k { background-image: url(icons/providers/sakana.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sambanova'] .wgc-k { background-image: url(icons/providers/sambanova.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k { background-image: url(icons/providers/sarvam.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-scaleway'] .wgc-k { background-image: url(icons/providers/scaleway.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-siliconflow'] .wgc-k { background-image: url(icons/providers/siliconflow.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k { background-image: url(icons/providers/singularityapi-dev.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-snowflake'] .wgc-k { background-image: url(icons/providers/snowflake.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k { background-image: url(icons/providers/synthetic.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-tavily'] .wgc-k { background-image: url(icons/providers/tavily.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-together'] .wgc-k { background-image: url(icons/providers/together.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k { background-image: url(icons/providers/typesafe.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k { background-image: url(icons/providers/umans.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-venice'] .wgc-k { background-image: url(icons/providers/venice.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k { background-image: url(icons/providers/vercel-ai-gateway.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-verda'] .wgc-k { background-image: url(icons/providers/verda.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vllm'] .wgc-k { background-image: url(icons/providers/vllm.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k { background-image: url(icons/providers/wafer-serverless.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k { background-image: url(icons/providers/xai.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k { background-image: url(icons/providers/xai-oauth.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k { background-image: url(icons/providers/yandex.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yolo-auto'] .wgc-k { background-image: url(icons/providers/yolo-auto.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k { background-image: url(icons/providers/zai.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k { background-image: url(icons/providers/zenmux.svg); }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zhipu-coding-plan'] .wgc-k { background-image: url(icons/providers/zhipu-coding-plan.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k { background-image: url(icons/providers/abliteration-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k { background-image: url(icons/providers/aiand-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k { background-image: url(icons/providers/apple-intelligence-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k { background-image: url(icons/providers/arkanecloud-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k { background-image: url(icons/providers/chutes-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k { background-image: url(icons/providers/cline-pass-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k { background-image: url(icons/providers/commandcode-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k { background-image: url(icons/providers/coreweave-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k { background-image: url(icons/providers/cursor-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k { background-image: url(icons/providers/factory-droid-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k { background-image: url(icons/providers/friendli-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k { background-image: url(icons/providers/gigachat-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k { background-image: url(icons/providers/github-copilot-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k { background-image: url(icons/providers/gmi-cloud-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k { background-image: url(icons/providers/groq-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k { background-image: url(icons/providers/inception-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k { background-image: url(icons/providers/kagi-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k { background-image: url(icons/providers/kilo-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k { background-image: url(icons/providers/kimi-code-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k { background-image: url(icons/providers/liquid-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k { background-image: url(icons/providers/llama-cpp-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k { background-image: url(icons/providers/lm-studio-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k { background-image: url(icons/providers/moonshot-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k { background-image: url(icons/providers/ollama-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k { background-image: url(icons/providers/openai-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k { background-image: url(icons/providers/opencode-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k { background-image: url(icons/providers/parallel-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k { background-image: url(icons/providers/sarvam-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k { background-image: url(icons/providers/singularityapi-dev-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k { background-image: url(icons/providers/synthetic-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k { background-image: url(icons/providers/typesafe-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k { background-image: url(icons/providers/umans-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k { background-image: url(icons/providers/vercel-ai-gateway-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k { background-image: url(icons/providers/wafer-serverless-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k { background-image: url(icons/providers/xai-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k { background-image: url(icons/providers/xai-oauth-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k { background-image: url(icons/providers/yandex-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k { background-image: url(icons/providers/zai-dark.svg); }
+[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k { background-image: url(icons/providers/zenmux-dark.svg); }
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p0'] { --aq-fill: 0%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p1'] { --aq-fill: 1%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p2'] { --aq-fill: 2%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p3'] { --aq-fill: 3%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p4'] { --aq-fill: 4%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p5'] { --aq-fill: 5%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p6'] { --aq-fill: 6%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p7'] { --aq-fill: 7%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p8'] { --aq-fill: 8%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p9'] { --aq-fill: 9%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p10'] { --aq-fill: 10%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p11'] { --aq-fill: 11%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p12'] { --aq-fill: 12%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p13'] { --aq-fill: 13%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p14'] { --aq-fill: 14%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p15'] { --aq-fill: 15%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p16'] { --aq-fill: 16%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p17'] { --aq-fill: 17%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p18'] { --aq-fill: 18%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p19'] { --aq-fill: 19%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p20'] { --aq-fill: 20%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p21'] { --aq-fill: 21%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p22'] { --aq-fill: 22%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p23'] { --aq-fill: 23%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p24'] { --aq-fill: 24%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p25'] { --aq-fill: 25%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p26'] { --aq-fill: 26%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p27'] { --aq-fill: 27%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p28'] { --aq-fill: 28%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p29'] { --aq-fill: 29%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p30'] { --aq-fill: 30%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p31'] { --aq-fill: 31%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p32'] { --aq-fill: 32%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p33'] { --aq-fill: 33%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p34'] { --aq-fill: 34%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p35'] { --aq-fill: 35%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p36'] { --aq-fill: 36%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p37'] { --aq-fill: 37%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p38'] { --aq-fill: 38%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p39'] { --aq-fill: 39%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p40'] { --aq-fill: 40%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p41'] { --aq-fill: 41%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p42'] { --aq-fill: 42%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p43'] { --aq-fill: 43%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p44'] { --aq-fill: 44%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p45'] { --aq-fill: 45%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p46'] { --aq-fill: 46%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p47'] { --aq-fill: 47%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p48'] { --aq-fill: 48%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p49'] { --aq-fill: 49%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p50'] { --aq-fill: 50%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p51'] { --aq-fill: 51%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p52'] { --aq-fill: 52%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p53'] { --aq-fill: 53%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p54'] { --aq-fill: 54%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p55'] { --aq-fill: 55%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p56'] { --aq-fill: 56%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p57'] { --aq-fill: 57%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p58'] { --aq-fill: 58%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p59'] { --aq-fill: 59%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p60'] { --aq-fill: 60%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p61'] { --aq-fill: 61%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p62'] { --aq-fill: 62%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p63'] { --aq-fill: 63%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p64'] { --aq-fill: 64%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p65'] { --aq-fill: 65%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p66'] { --aq-fill: 66%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p67'] { --aq-fill: 67%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p68'] { --aq-fill: 68%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p69'] { --aq-fill: 69%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p70'] { --aq-fill: 70%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p71'] { --aq-fill: 71%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p72'] { --aq-fill: 72%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p73'] { --aq-fill: 73%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p74'] { --aq-fill: 74%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p75'] { --aq-fill: 75%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p76'] { --aq-fill: 76%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p77'] { --aq-fill: 77%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p78'] { --aq-fill: 78%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p79'] { --aq-fill: 79%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p80'] { --aq-fill: 80%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p81'] { --aq-fill: 81%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p82'] { --aq-fill: 82%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p83'] { --aq-fill: 83%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p84'] { --aq-fill: 84%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p85'] { --aq-fill: 85%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p86'] { --aq-fill: 86%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p87'] { --aq-fill: 87%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p88'] { --aq-fill: 88%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p89'] { --aq-fill: 89%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p90'] { --aq-fill: 90%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p91'] { --aq-fill: 91%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p92'] { --aq-fill: 92%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p93'] { --aq-fill: 93%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p94'] { --aq-fill: 94%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p95'] { --aq-fill: 95%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p96'] { --aq-fill: 96%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p97'] { --aq-fill: 97%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p98'] { --aq-fill: 98%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p99'] { --aq-fill: 99%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p100'] { --aq-fill: 100%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t0'] { --aq-tick: 0%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t1'] { --aq-tick: 1%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t2'] { --aq-tick: 2%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t3'] { --aq-tick: 3%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t4'] { --aq-tick: 4%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t5'] { --aq-tick: 5%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t6'] { --aq-tick: 6%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t7'] { --aq-tick: 7%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t8'] { --aq-tick: 8%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t9'] { --aq-tick: 9%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t10'] { --aq-tick: 10%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t11'] { --aq-tick: 11%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t12'] { --aq-tick: 12%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t13'] { --aq-tick: 13%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t14'] { --aq-tick: 14%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t15'] { --aq-tick: 15%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t16'] { --aq-tick: 16%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t17'] { --aq-tick: 17%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t18'] { --aq-tick: 18%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t19'] { --aq-tick: 19%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t20'] { --aq-tick: 20%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t21'] { --aq-tick: 21%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t22'] { --aq-tick: 22%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t23'] { --aq-tick: 23%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t24'] { --aq-tick: 24%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t25'] { --aq-tick: 25%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t26'] { --aq-tick: 26%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t27'] { --aq-tick: 27%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t28'] { --aq-tick: 28%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t29'] { --aq-tick: 29%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t30'] { --aq-tick: 30%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t31'] { --aq-tick: 31%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t32'] { --aq-tick: 32%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t33'] { --aq-tick: 33%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t34'] { --aq-tick: 34%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t35'] { --aq-tick: 35%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t36'] { --aq-tick: 36%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t37'] { --aq-tick: 37%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t38'] { --aq-tick: 38%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t39'] { --aq-tick: 39%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t40'] { --aq-tick: 40%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t41'] { --aq-tick: 41%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t42'] { --aq-tick: 42%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t43'] { --aq-tick: 43%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t44'] { --aq-tick: 44%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t45'] { --aq-tick: 45%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t46'] { --aq-tick: 46%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t47'] { --aq-tick: 47%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t48'] { --aq-tick: 48%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t49'] { --aq-tick: 49%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t50'] { --aq-tick: 50%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t51'] { --aq-tick: 51%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t52'] { --aq-tick: 52%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t53'] { --aq-tick: 53%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t54'] { --aq-tick: 54%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t55'] { --aq-tick: 55%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t56'] { --aq-tick: 56%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t57'] { --aq-tick: 57%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t58'] { --aq-tick: 58%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t59'] { --aq-tick: 59%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t60'] { --aq-tick: 60%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t61'] { --aq-tick: 61%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t62'] { --aq-tick: 62%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t63'] { --aq-tick: 63%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t64'] { --aq-tick: 64%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t65'] { --aq-tick: 65%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t66'] { --aq-tick: 66%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t67'] { --aq-tick: 67%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t68'] { --aq-tick: 68%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t69'] { --aq-tick: 69%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t70'] { --aq-tick: 70%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t71'] { --aq-tick: 71%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t72'] { --aq-tick: 72%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t73'] { --aq-tick: 73%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t74'] { --aq-tick: 74%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t75'] { --aq-tick: 75%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t76'] { --aq-tick: 76%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t77'] { --aq-tick: 77%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t78'] { --aq-tick: 78%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t79'] { --aq-tick: 79%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t80'] { --aq-tick: 80%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t81'] { --aq-tick: 81%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t82'] { --aq-tick: 82%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t83'] { --aq-tick: 83%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t84'] { --aq-tick: 84%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t85'] { --aq-tick: 85%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t86'] { --aq-tick: 86%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t87'] { --aq-tick: 87%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t88'] { --aq-tick: 88%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t89'] { --aq-tick: 89%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t90'] { --aq-tick: 90%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t91'] { --aq-tick: 91%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t92'] { --aq-tick: 92%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t93'] { --aq-tick: 93%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t94'] { --aq-tick: 94%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t95'] { --aq-tick: 95%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t96'] { --aq-tick: 96%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t97'] { --aq-tick: 97%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t98'] { --aq-tick: 98%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t99'] { --aq-tick: 99%; }
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t100'] { --aq-tick: 100%; }
+
+/* Tern's Claude icon is monochrome: show the brand-coloured mark while Claude is the shown subscription. */
+#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico {
+	background: url(icons/claude.svg) center / contain no-repeat;
+}
+
+/* The card covers every provider, so its header keeps the plugin's gauge whichever one the bar shows. */
+.wgc[data-widget='agent-quota/agents'] .wgc-ico {
+	background: url(icons/gauge-light.svg) center / contain no-repeat;
+	filter: monochrome(var(--t1) 0);
+}
+
+#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico > *,
+.wgc[data-widget='agent-quota/agents'] .wgc-ico > * {
+	visibility: hidden;
+}

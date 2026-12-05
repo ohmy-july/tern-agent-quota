@@ -1,0 +1,11 @@
+# machine-specific settings (key file paths, disabled sources)
+config.json
+.DS_Store
+*.tmp
+# provider logos: third-party artwork, kept locally only
+icons/providers/
+icons/claude.svg
+icons/antigravity.svg
+icons/openrouter.svg
+icons/opengateway-light.svg
+icons/opengateway-dark.svg
