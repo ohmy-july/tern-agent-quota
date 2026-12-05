@@ -16,7 +16,7 @@ local ROW = ".wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-
 -- A card row's logo: `logo-<id>` tone word, the light file, an optional dark tint.
 local function row_logo(id: string, light: string, dark: string?, size: string?)
 	local sel = string.format(ROW, id)
-	table.insert(rules, string.format("%s { padding-left: 23px; background: url(%s) left center / %s no-repeat; }", sel, light, size or "17px 17px"))
+	table.insert(rules, string.format("%s { padding-left: 20px; background: url(%s) left center / %s no-repeat; }", sel, light, size or "14px 14px"))
 	if dark then
 		table.insert(rules, string.format("[data-theme='dark'] %s { background-image: url(%s); }", sel, dark))
 	end
@@ -72,7 +72,7 @@ end
 -- OpenGateway has no icon in Tern's set: its logo replaces the generic one in its widget, card and block card.
 if has("icons/opengateway-light.svg") then
 	local dark = if has("icons/opengateway-dark.svg") then "icons/opengateway-dark.svg" else nil
-	row_logo("opengateway", "icons/opengateway-light.svg", dark, "19px auto")
+	row_logo("opengateway", "icons/opengateway-light.svg", dark, "15px auto")
 	api_logo("opengateway", "icons/opengateway-light.svg", dark)
 	local ico = ".wg[data-widget='agent-quota/credit'] .wg-ico, .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
 	table.insert(rules, ico .. " { background: url(icons/opengateway-light.svg) center / contain no-repeat; }")

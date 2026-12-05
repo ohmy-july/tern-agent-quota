@@ -83,9 +83,21 @@
 	color: var(--bad);
 }
 
-/* Credit rows look alike whether or not the provider reports a total (and so gets a gauge). */
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='credit']:not([data-tone~='warn']):not([data-tone~='error']) .wgc-k {
+/* Credit rows look alike whether or not the provider reports a total (and so gets a gauge). Every provider name is
+   bold in the theme's text colour; a warning shows on the amount and the gauge. The repeated class ties with the warn
+   and error name colours of gauge rows, and this later rule wins. (A class repeated three times matched nothing.) */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row.wgc-plugin-row[data-tone~='credit'] .wgc-k {
 	color: var(--t1);
+	font-weight: 600;
+}
+
+/* A gauge row's amount takes the warning colour too: an empty gauge shows none. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row.wgc-plugin-row[data-tone~='credit'][data-tone~='aq'][data-tone~='warn'] .wgc-plugin-v {
+	color: var(--warn);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row.wgc-plugin-row[data-tone~='credit'][data-tone~='aq'][data-tone~='error'] .wgc-plugin-v {
+	color: var(--bad);
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='credit']:not([data-tone~='warn']) .wgc-plugin-v {
@@ -179,6 +191,11 @@
 	padding-bottom: 1px;
 }
 
+/* Source names in the theme's text colour. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'] .wgc-k {
+	color: var(--t1);
+}
+
 /* "Subscriptions" / "API credit" inside the list. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] {
 	min-height: 0;
@@ -188,7 +205,7 @@
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] .wgc-k {
 	color: var(--t1);
-	font-size: 1.15em;
+	font-size: 1em;
 	font-weight: 700;
 }
 
@@ -247,6 +264,27 @@
 	box-shadow: 0 -1px 0 var(--l2);
 }
 
+
+/* "Subscriptions" and "API credit" over the card's two groups. The first row under "Subscriptions" has no hairline,
+   and the one between the two groups gets more room around it. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-group'] .wgc-k {
+	font-weight: 700;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='aq-under']:not(:first-child) {
+	margin-top: 0;
+	padding-top: 4px;
+	box-shadow: none;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-under'][data-tone~='pick']:not(:first-child) .wgc-btn.wgc-plugin-act {
+	top: 4px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-split']:not(:first-child) {
+	margin-top: 12px;
+	padding-top: 12px;
+}
 
 /* The first row (Used | Left, refresh) sits at the right of the card's header. */
 .wgc[data-widget^='agent-quota/'] .wgc-head {

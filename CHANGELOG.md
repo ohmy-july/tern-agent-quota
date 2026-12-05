@@ -10,6 +10,8 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ### Changed
 
+- The hover card titles its two groups **Subscriptions** and **API credit**; a connected API provider without numbers is listed under **API credit**.
+- Hover card and Sources list: smaller provider logos, roomier source rows, and provider names in the theme's text colour. A low or unusable credit balance is flagged on its amount and gauge, not on the name.
 - The **Agent quota** bar no longer writes the age of old numbers (`41% (2h ago)`): it dims them, and the hover card and block say how old they are.
 
 ### Removed

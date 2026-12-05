@@ -3466,7 +3466,7 @@ end
 
 local function credit_rows(p: CreditProvider, s: CreditSample): { WidgetCardRow }
 	if not credit_usable(s) then
-		return { { label = p.name, text = "Credit unavailable", tone = "warn logo-" .. (p.logo or p.id) } }
+		return { { label = p.name, text = "Credit unavailable", tone = "warn credit logo-" .. (p.logo or p.id) } }
 	end
 	local tone: string? = if credit_healthy(s) then nil else "warn"
 	if s.balance ~= nil and s.total ~= nil and s.total > 0 then
@@ -3768,7 +3768,7 @@ local sources: {
 	status: (id: string) -> (string, string?),
 	rows: (connected: number) -> { WidgetCardRow },
 	summary: (connected: number) -> WidgetCardRow,
-	missing: () -> { WidgetCardRow },
+	missing: () -> ({ WidgetCardRow }, { WidgetCardRow }),
 	act: (row: string, act: string) -> boolean,
 	block: (connected: number) -> Node,
 } = {
@@ -3798,8 +3798,8 @@ local sources: {
 	summary = function(_n: number): WidgetCardRow
 		return { text = " " }
 	end,
-	missing = function(): { WidgetCardRow }
-		return {}
+	missing = function(): ({ WidgetCardRow }, { WidgetCardRow })
+		return {}, {}
 	end,
 	act = function(_row: string, _act: string): boolean
 		return false
@@ -4052,13 +4052,19 @@ do
 	end
 
 	-- Connected sources with no numbers to show yet (checking, no subscription, an expired login, an error): one row
-	-- each, so a source the user turned on never just stays invisible. Not selectable for the bar.
-	sources.missing = function(): { WidgetCardRow }
+	-- each, so a source the user turned on never just stays invisible. Not selectable for the bar. Subscriptions come
+	-- first, then API credit providers, whose rows look like the other credit rows.
+	sources.missing = function(): ({ WidgetCardRow }, { WidgetCardRow })
 		local rows: { WidgetCardRow } = {}
+		local credits: { WidgetCardRow } = {}
 		local function add(info: SourceInfo, shown: boolean)
 			if gate.on[info.id] and not shown then
 				local text, tone = connected_status(info.id)
-				table.insert(rows, { label = clip(info.name), text = clip(text), tone = "head " .. (tone or "muted") .. logo_word(info) })
+				local into, kind = rows, "head "
+				if info.credit then
+					into, kind = credits, "credit "
+				end
+				table.insert(into, { label = clip(info.name), text = clip(text), tone = kind .. (tone or "muted") .. logo_word(info) })
 			end
 		end
 		for _, info in ipairs(sources.list) do
@@ -4080,7 +4086,7 @@ do
 			local st = credit_state[p.id]
 			add(credit_info(p), st ~= nil and st.sample ~= nil)
 		end
-		return rows
+		return rows, credits
 	end
 end
 
@@ -4129,7 +4135,7 @@ local function render_agents(): WidgetView?
 		local s = credit_sample(p.id)
 		if s then
 			if #credit_rows_all == 0 then
-				table.insert(credit_rows_all, head_row("API credit"))
+				table.insert(credit_rows_all, { label = "API credit", text = " ", tone = "head aq-group aq-split" })
 			end
 			for _, r in ipairs(credit_rows(p, s)) do
 				if s.ok and polls.stale(s.observed_ms, now_ms) then
@@ -4141,8 +4147,9 @@ local function render_agents(): WidgetView?
 		end
 	end
 
-	-- With no subscription connected the card is the Sources list (first run); otherwise the usual sections, the
-	-- connected sources still without numbers, the credit rows and one "Sources · N connected [Manage]" row.
+	-- With nothing connected the card is the Sources list (first run); otherwise the "Subscriptions" group (sections,
+	-- then subscriptions still without numbers), the "API credit" group (the same order) and one
+	-- "Sources · N connected [Manage]" row.
 	local connected = sources.count()
 	if gate.managing or connected == 0 then
 		rows = sources.rows(connected)
@@ -4152,8 +4159,15 @@ local function render_agents(): WidgetView?
 			end
 		end
 	else
-		local waiting = sources.missing()
-		fit_sections(sections, #credit_rows_all + #waiting + 1, sub, now_ms)
+		local waiting, waiting_credit = sources.missing()
+		for _, r in ipairs(waiting_credit) do
+			if #credit_rows_all == 0 then
+				table.insert(credit_rows_all, { label = "API credit", text = " ", tone = "head aq-group aq-split" })
+			end
+			table.insert(credit_rows_all, r)
+		end
+		local titled = #sections > 0 or #waiting > 0
+		fit_sections(sections, #credit_rows_all + #waiting + (if titled then 2 else 1), sub, now_ms)
 		-- Numbers older than polls.STALE_MS say how old they are, and the section is dimmed.
 		for _, sec in ipairs(sections) do
 			if sec.observed and polls.stale(sec.observed, now_ms) then
@@ -4163,6 +4177,12 @@ local function render_agents(): WidgetView?
 					r.tone = (if r.tone then r.tone .. " " else "") .. "stale"
 				end
 			end
+		end
+		if titled then
+			table.insert(rows, { label = "Subscriptions", text = " ", tone = "head aq-group" })
+			-- The first row under the title takes no hairline of its own.
+			local first = if sections[1] then sections[1].rows[1] else waiting[1]
+			first.tone = (if first.tone then first.tone .. " " else "") .. "aq-under"
 		end
 		for _, sec in ipairs(sections) do
 			pickable_section(sec.rows, "pin-sub-" .. sec.id, sec.name, sub == sec.id)
