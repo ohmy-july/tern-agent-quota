@@ -1100,7 +1100,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") or #id > 58 then
 		return nil, "provider id must match [A-Za-z0-9_-]+ (at most 58 characters)"
 	end
-	if RESERVED_IDS[id] then
+	if RESERVED_IDS[string.lower(id)] then
 		return nil, "provider id '" .. id .. "' is reserved"
 	end
 	-- The authority (between `://` and the first `/`, `?` or `#`) may not carry userinfo: `http://localhost:1@evil/`
@@ -1167,6 +1167,7 @@ end
 
 type Config = {
 	shell_env: boolean,
+	broken: boolean,
 	key_command: { [string]: { string } },
 	key_files: { string },
 	extra_env: { [string]: { string } },
@@ -1320,9 +1321,9 @@ gate.clicks = function(): ({ [string]: any }, { [string]: any })
 end
 
 local function load_config(): Config
-	local on = gate.scan()
+	local on, broken = gate.scan()
 	-- The login-shell capture is a source of its own (`shell`): `shell_env: true` or a confirmed click turns it on.
-	local cfg: Config = { shell_env = on.shell == true, key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, provider_ids = {} }
+	local cfg: Config = { shell_env = on.shell == true, key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {} }
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
 			local text, read_err = read_file_safe(path)
@@ -3197,7 +3198,7 @@ local function detect_credit_providers(): boolean
 			if set_credit_key(p, nil) then
 				changed = true
 			end
-			if not gate.broken then
+			if not cfg.broken then
 				polls.drop("credit:" .. p.id)
 			end
 			continue
@@ -5202,7 +5203,7 @@ detect_once = function()
 	-- What a source that is off leaves behind (numbers restored at load, its graph history) goes too.
 	local pruned = false
 	for id in pairs(history) do
-		if not broken and (gate.ids[id] and not on[id]) or (id == "agents" and next(on) == nil) then
+		if not broken and ((gate.ids[id] and not on[id]) or (id == "agents" and next(on) == nil)) then
 			history[id] = nil
 			pruned = true
 		end
