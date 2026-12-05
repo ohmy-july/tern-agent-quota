@@ -4312,7 +4312,7 @@ local function render_agents(): WidgetView?
 		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
 		local drawn = (ruled and file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and file("openrouter.svg")) or (logo == "opengateway" and file("opengateway-light.svg"))
 		if fixed and drawn then
-			parts[#parts] = "\u{2003} " .. parts[#parts]
+			parts[#parts] = "\u{2003}\u{2002}" .. parts[#parts]
 			table.insert(named, "‹" .. head .. "› API:" .. logo)
 		else
 			table.insert(named, "API:" .. logo)

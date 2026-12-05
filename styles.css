@@ -50,9 +50,9 @@
 	content: '';
 	position: absolute;
 	left: var(--aq-tick, 0%);
-	bottom: 1px;
+	bottom: 2px;
 	width: 2px;
-	height: 10px;
+	height: 8px;
 	margin-left: -1px;
 	border-radius: 1px;
 	background: var(--t2);
@@ -228,8 +228,8 @@
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] {
-	margin-top: 6px;
-	padding-top: 6px;
+	margin-top: 9px;
+	padding-top: 9px;
 	box-shadow: 0 -1px 0 var(--l2);
 }
 
@@ -282,8 +282,36 @@
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-split']:not(:first-child) {
-	margin-top: 12px;
-	padding-top: 12px;
+	margin-top: 9px;
+	padding-top: 9px;
+}
+
+/* The header stays while a long card scrolls. The Used | Left row has to stick with it, and a sticky row cannot
+   leave its own container: the rows start at the card's top, under the header, with a spacer of its height. The
+   card stays the only scroller, since one around the rows would clip the header buttons. */
+.wgc[data-widget^='agent-quota/'] .wgc-head {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	box-sizing: border-box;
+	height: 37px;
+	/* The popover colour is slightly see-through: layered, nothing shows through it. */
+	background: linear-gradient(var(--pop-bg), var(--pop-bg)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg);
+	box-shadow: 0 1px 0 var(--l2);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-rows {
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	margin-top: -37px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-rows::before {
+	content: '';
+	order: -2;
+	flex: none;
+	height: 37px;
 }
 
 /* The first row (Used | Left, refresh) sits at the right of the card's header. */
@@ -292,14 +320,17 @@
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] {
-	position: absolute;
-	top: 6px;
-	right: 8px;
+	position: sticky;
+	top: 9.5px;
+	z-index: 3;
+	order: -1;
+	align-self: flex-end;
 	display: flex;
 	align-items: center;
 	gap: 0;
+	height: 20px;
 	min-height: 0;
-	margin: 0;
+	margin: -35.5px -4px 15.5px 0;
 	padding: 0;
 }
 
