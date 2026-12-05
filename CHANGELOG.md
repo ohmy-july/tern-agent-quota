@@ -11,7 +11,7 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 ### Changed
 
 - The hover card header (title, **Used | Left**, refresh) stays in place while a long card scrolls.
-- Slightly more room between the API provider logo and its balance in the bar; wider spacing around the card's dividers; a shorter elapsed-time tick on the gauges.
+- Slightly more room between the API provider logo and its balance in the bar; the card's dividers spaced like Tern's own cards and none between one subscription and the next; a shorter elapsed-time tick on the gauges.
 - The hover card titles its two groups **Subscriptions** and **API credit**; a connected API provider without numbers is listed under **API credit**.
 - Hover card and Sources list: smaller provider logos, roomier source rows, and provider names in the theme's text colour. A low or unusable credit balance is flagged on its amount and gauge, not on the name.
 - The **Agent quota** bar no longer writes the age of old numbers (`41% (2h ago)`): it dims them, and the hover card and block say how old they are.

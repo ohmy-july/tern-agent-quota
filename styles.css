@@ -157,10 +157,6 @@
 	margin-top: 0;
 }
 
-.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head'][data-tone~='pick']:not(:first-child) .wgc-btn.wgc-plugin-act {
-	top: 3px;
-}
-
 /* Sources list (connect / disconnect). Its rows carry `src*` tone words, never `pick`, so the whole-row button
    rules above stay off them; the buttons keep Tern's own look, text included. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'] .wgc-k,
@@ -228,8 +224,8 @@
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] {
-	margin-top: 9px;
-	padding-top: 9px;
+	margin-top: 8px;
+	padding-top: 8px;
 	box-shadow: 0 -1px 0 var(--l2);
 }
 
@@ -252,21 +248,32 @@
 	opacity: 0.55;
 }
 
-/* Section titles, split by hairlines. */
+/* Section titles, split by hairlines with the 8px Tern's own cards keep on each side of theirs. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'] .wgc-k {
 	font-weight: 600;
 	color: var(--t1);
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head']:not(:first-child) {
-	margin-top: 6px;
-	padding-top: 6px;
+	margin-top: 8px;
+	padding-top: 8px;
 	box-shadow: 0 -1px 0 var(--l2);
 }
 
+/* No hairline between one subscription and the next, only room; the lines left are the ones around the groups. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head']:not([data-tone~='aq-group']):not(:first-child) {
+	margin-top: 4px;
+	padding-top: 4px;
+	box-shadow: none;
+}
 
-/* "Subscriptions" and "API credit" over the card's two groups. The first row under "Subscriptions" has no hairline,
-   and the one between the two groups gets more room around it. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head'][data-tone~='pick']:not([data-tone~='aq-group']):not(:first-child) .wgc-btn.wgc-plugin-act {
+	top: 4px;
+}
+
+
+/* "Subscriptions" and "API credit" over the card's two groups. The first row under "Subscriptions" sits close to it.
+   (Its rule must stay after the one for the other subscriptions: they tie.) */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-group'] .wgc-k {
 	font-weight: 700;
 }
@@ -275,15 +282,6 @@
 	margin-top: 0;
 	padding-top: 4px;
 	box-shadow: none;
-}
-
-.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-under'][data-tone~='pick']:not(:first-child) .wgc-btn.wgc-plugin-act {
-	top: 4px;
-}
-
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'][data-tone~='aq-split']:not(:first-child) {
-	margin-top: 9px;
-	padding-top: 9px;
 }
 
 /* The header stays while a long card scrolls. The Used | Left row has to stick with it, and a sticky row cannot
@@ -330,7 +328,7 @@
 	gap: 0;
 	height: 20px;
 	min-height: 0;
-	margin: -35.5px -4px 15.5px 0;
+	margin: -36.5px -4px 16.5px 0;
 	padding: 0;
 }
 
