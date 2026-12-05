@@ -5,6 +5,7 @@ version = "0.1.0"
 description = "Finds your coding subscriptions (Claude, Antigravity, Codex, GitHub Copilot, Gemini CLI, Kimi Code, Z.ai, MiniMax) and shows their quota, plus the credit balance of OpenGateway, OpenRouter and configured providers"
 icon = "gauge"
 host = "host.luau"
+window = "window.luau"
 styles = ["styles.css"]
 
 [[blocks]]

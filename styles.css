@@ -218,25 +218,6 @@
 }
 
 
-/* OpenGateway has no icon in Tern's set: swap its official logo in where the generic one would show. */
-#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico,
-.wgc[data-widget='agent-quota/credit'] .wgc-ico,
-[data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic {
-	background: url(icons/opengateway-light.svg) center / contain no-repeat;
-}
-
-#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico > *,
-.wgc[data-widget='agent-quota/credit'] .wgc-ico > *,
-[data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic > * {
-	visibility: hidden;
-}
-
-[data-theme='dark'] #widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico,
-[data-theme='dark'] .wgc[data-widget='agent-quota/credit'] .wgc-ico,
-[data-theme='dark'] [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic {
-	background-image: url(icons/opengateway-dark.svg);
-}
-
 /* The first row (Used | Left, refresh) sits at the right of the card's header. */
 .wgc[data-widget^='agent-quota/'] .wgc-head {
 	padding-right: 140px;
@@ -311,7 +292,7 @@
 	width: 15px;
 	height: 15px;
 	margin: -7.5px 0 0 -7.5px;
-	background: url(icons/refresh-light.svg) center / contain no-repeat;
+	background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNWU1ZTVlIiBzdHJva2Utd2lkdGg9IjEuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICA8cGF0aCBkPSJNMTMgOGE1IDUgMCAxIDEtMS42LTMuNyIvPgogIDxwYXRoIGQ9Ik0xMS42IDEuOXYyLjZIOSIvPgo8L3N2Zz4K") center / contain no-repeat;
 	filter: monochrome(var(--t1) 0);
 }
 
@@ -322,246 +303,7 @@
 	height: 19px;
 }
 
-/* Provider logos. */
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-claude'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-antigravity'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openrouter'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k {
-	padding-left: 23px;
-	background-repeat: no-repeat;
-	background-position: left center;
-	background-size: 17px 17px;
-}
-
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-claude'] .wgc-k { background-image: url(icons/claude.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-antigravity'] .wgc-k { background-image: url(icons/antigravity.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openrouter'] .wgc-k { background-image: url(icons/openrouter.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k { background-image: url(icons/opengateway-light.svg); }
-/* A wide mark: keep its aspect. */
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k {
-	background-size: 19px auto;
-}
-
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opengateway'] .wgc-k { background-image: url(icons/opengateway-dark.svg); }
-
-/* Every provider logo in icons/providers/, for config providers whose id (or `logo`) matches. */
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-alibaba-coding-plan'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-amazon-bedrock'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-anthropic'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-azure'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cerebras'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-charm-hyper'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cloudflare-ai-gateway'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cohere'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coralbricks'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepinfra'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepseek'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-devin'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-exa'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-fireworks'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gemini'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gitlab-duo'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-antigravity'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-vertex'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-helmcode'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-huggingface'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kiro'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-meta'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-minimax-code'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-modal'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nace'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-novita'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nvidia'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai-codex'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-otari'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ovhai'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-perplexity'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-poolside'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-qwen-portal'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-refuseless'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sakana'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sambanova'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-scaleway'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-siliconflow'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-snowflake'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-tavily'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-together'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-venice'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-verda'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vllm'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yolo-auto'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k,
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zhipu-coding-plan'] .wgc-k {
-	padding-left: 23px;
-	background-repeat: no-repeat;
-	background-position: left center;
-	background-size: 17px 17px;
-}
-
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k { background-image: url(icons/providers/abliteration.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k { background-image: url(icons/providers/aiand.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-alibaba-coding-plan'] .wgc-k { background-image: url(icons/providers/alibaba-coding-plan.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-amazon-bedrock'] .wgc-k { background-image: url(icons/providers/amazon-bedrock.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-anthropic'] .wgc-k { background-image: url(icons/providers/anthropic.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k { background-image: url(icons/providers/apple-intelligence.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k { background-image: url(icons/providers/arkanecloud.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-azure'] .wgc-k { background-image: url(icons/providers/azure.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cerebras'] .wgc-k { background-image: url(icons/providers/cerebras.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-charm-hyper'] .wgc-k { background-image: url(icons/providers/charm-hyper.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k { background-image: url(icons/providers/chutes.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k { background-image: url(icons/providers/cline-pass.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cloudflare-ai-gateway'] .wgc-k { background-image: url(icons/providers/cloudflare-ai-gateway.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cohere'] .wgc-k { background-image: url(icons/providers/cohere.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k { background-image: url(icons/providers/commandcode.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coralbricks'] .wgc-k { background-image: url(icons/providers/coralbricks.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k { background-image: url(icons/providers/coreweave.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k { background-image: url(icons/providers/cursor.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepinfra'] .wgc-k { background-image: url(icons/providers/deepinfra.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-deepseek'] .wgc-k { background-image: url(icons/providers/deepseek.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-devin'] .wgc-k { background-image: url(icons/providers/devin.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-exa'] .wgc-k { background-image: url(icons/providers/exa.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k { background-image: url(icons/providers/factory-droid.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-fireworks'] .wgc-k { background-image: url(icons/providers/fireworks.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k { background-image: url(icons/providers/friendli.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gemini'] .wgc-k { background-image: url(icons/providers/gemini.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k { background-image: url(icons/providers/gigachat.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k { background-image: url(icons/providers/github-copilot.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gitlab-duo'] .wgc-k { background-image: url(icons/providers/gitlab-duo.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k { background-image: url(icons/providers/gmi-cloud.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google'] .wgc-k { background-image: url(icons/providers/google.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-antigravity'] .wgc-k { background-image: url(icons/providers/google-antigravity.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-google-vertex'] .wgc-k { background-image: url(icons/providers/google-vertex.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k { background-image: url(icons/providers/groq.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-helmcode'] .wgc-k { background-image: url(icons/providers/helmcode.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-huggingface'] .wgc-k { background-image: url(icons/providers/huggingface.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k { background-image: url(icons/providers/inception.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k { background-image: url(icons/providers/kagi.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k { background-image: url(icons/providers/kilo.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k { background-image: url(icons/providers/kimi-code.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kiro'] .wgc-k { background-image: url(icons/providers/kiro.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k { background-image: url(icons/providers/liquid.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k { background-image: url(icons/providers/llama-cpp.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k { background-image: url(icons/providers/lm-studio.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-meta'] .wgc-k { background-image: url(icons/providers/meta.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-minimax-code'] .wgc-k { background-image: url(icons/providers/minimax-code.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-modal'] .wgc-k { background-image: url(icons/providers/modal.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k { background-image: url(icons/providers/moonshot.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nace'] .wgc-k { background-image: url(icons/providers/nace.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-novita'] .wgc-k { background-image: url(icons/providers/novita.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-nvidia'] .wgc-k { background-image: url(icons/providers/nvidia.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k { background-image: url(icons/providers/ollama.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k { background-image: url(icons/providers/openai.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai-codex'] .wgc-k { background-image: url(icons/providers/openai-codex.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k { background-image: url(icons/providers/opencode.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-otari'] .wgc-k { background-image: url(icons/providers/otari.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ovhai'] .wgc-k { background-image: url(icons/providers/ovhai.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k { background-image: url(icons/providers/parallel.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-perplexity'] .wgc-k { background-image: url(icons/providers/perplexity.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-poolside'] .wgc-k { background-image: url(icons/providers/poolside.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-qwen-portal'] .wgc-k { background-image: url(icons/providers/qwen-portal.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-refuseless'] .wgc-k { background-image: url(icons/providers/refuseless.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sakana'] .wgc-k { background-image: url(icons/providers/sakana.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sambanova'] .wgc-k { background-image: url(icons/providers/sambanova.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k { background-image: url(icons/providers/sarvam.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-scaleway'] .wgc-k { background-image: url(icons/providers/scaleway.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-siliconflow'] .wgc-k { background-image: url(icons/providers/siliconflow.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k { background-image: url(icons/providers/singularityapi-dev.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-snowflake'] .wgc-k { background-image: url(icons/providers/snowflake.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k { background-image: url(icons/providers/synthetic.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-tavily'] .wgc-k { background-image: url(icons/providers/tavily.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-together'] .wgc-k { background-image: url(icons/providers/together.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k { background-image: url(icons/providers/typesafe.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k { background-image: url(icons/providers/umans.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-venice'] .wgc-k { background-image: url(icons/providers/venice.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k { background-image: url(icons/providers/vercel-ai-gateway.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-verda'] .wgc-k { background-image: url(icons/providers/verda.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vllm'] .wgc-k { background-image: url(icons/providers/vllm.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k { background-image: url(icons/providers/wafer-serverless.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k { background-image: url(icons/providers/xai.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k { background-image: url(icons/providers/xai-oauth.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k { background-image: url(icons/providers/yandex.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yolo-auto'] .wgc-k { background-image: url(icons/providers/yolo-auto.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k { background-image: url(icons/providers/zai.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k { background-image: url(icons/providers/zenmux.svg); }
-.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zhipu-coding-plan'] .wgc-k { background-image: url(icons/providers/zhipu-coding-plan.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-abliteration'] .wgc-k { background-image: url(icons/providers/abliteration-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-aiand'] .wgc-k { background-image: url(icons/providers/aiand-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-apple-intelligence'] .wgc-k { background-image: url(icons/providers/apple-intelligence-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-arkanecloud'] .wgc-k { background-image: url(icons/providers/arkanecloud-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-chutes'] .wgc-k { background-image: url(icons/providers/chutes-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cline-pass'] .wgc-k { background-image: url(icons/providers/cline-pass-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-commandcode'] .wgc-k { background-image: url(icons/providers/commandcode-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-coreweave'] .wgc-k { background-image: url(icons/providers/coreweave-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-cursor'] .wgc-k { background-image: url(icons/providers/cursor-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-factory-droid'] .wgc-k { background-image: url(icons/providers/factory-droid-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-friendli'] .wgc-k { background-image: url(icons/providers/friendli-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gigachat'] .wgc-k { background-image: url(icons/providers/gigachat-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-github-copilot'] .wgc-k { background-image: url(icons/providers/github-copilot-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-gmi-cloud'] .wgc-k { background-image: url(icons/providers/gmi-cloud-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-groq'] .wgc-k { background-image: url(icons/providers/groq-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-inception'] .wgc-k { background-image: url(icons/providers/inception-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kagi'] .wgc-k { background-image: url(icons/providers/kagi-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kilo'] .wgc-k { background-image: url(icons/providers/kilo-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-kimi-code'] .wgc-k { background-image: url(icons/providers/kimi-code-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-liquid'] .wgc-k { background-image: url(icons/providers/liquid-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-llama-cpp'] .wgc-k { background-image: url(icons/providers/llama-cpp-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-lm-studio'] .wgc-k { background-image: url(icons/providers/lm-studio-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-moonshot'] .wgc-k { background-image: url(icons/providers/moonshot-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-ollama'] .wgc-k { background-image: url(icons/providers/ollama-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-openai'] .wgc-k { background-image: url(icons/providers/openai-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-opencode'] .wgc-k { background-image: url(icons/providers/opencode-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-parallel'] .wgc-k { background-image: url(icons/providers/parallel-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-sarvam'] .wgc-k { background-image: url(icons/providers/sarvam-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-singularityapi-dev'] .wgc-k { background-image: url(icons/providers/singularityapi-dev-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-synthetic'] .wgc-k { background-image: url(icons/providers/synthetic-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-typesafe'] .wgc-k { background-image: url(icons/providers/typesafe-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-umans'] .wgc-k { background-image: url(icons/providers/umans-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-vercel-ai-gateway'] .wgc-k { background-image: url(icons/providers/vercel-ai-gateway-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-wafer-serverless'] .wgc-k { background-image: url(icons/providers/wafer-serverless-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai'] .wgc-k { background-image: url(icons/providers/xai-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-xai-oauth'] .wgc-k { background-image: url(icons/providers/xai-oauth-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-yandex'] .wgc-k { background-image: url(icons/providers/yandex-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zai'] .wgc-k { background-image: url(icons/providers/zai-dark.svg); }
-[data-theme='dark'] .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='logo-zenmux'] .wgc-k { background-image: url(icons/providers/zenmux-dark.svg); }
+/* Provider logos (files the repository does not ship) are drawn by window.luau, only for the files present. */
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p0'] { --aq-fill: 0%; }
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p1'] { --aq-fill: 1%; }
@@ -766,18 +508,13 @@
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t99'] { --aq-tick: 99%; }
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='t100'] { --aq-tick: 100%; }
 
-/* Tern's Claude icon is monochrome: show the brand-coloured mark while Claude is the shown subscription. */
-#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico {
-	background: url(icons/claude.svg) center / contain no-repeat;
-}
-
-/* The card covers every provider, so its header keeps the plugin's gauge whichever one the bar shows. */
+/* The card covers every provider, so its header keeps the plugin's gauge whichever one the bar shows. Inline, so it
+   also draws from a remote host's sheet. */
 .wgc[data-widget='agent-quota/agents'] .wgc-ico {
-	background: url(icons/gauge-light.svg) center / contain no-repeat;
+	background: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNWU1ZTVlIiBzdHJva2Utd2lkdGg9IjEuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICA8cGF0aCBkPSJNMyAxMi41YTYgNiAwIDEgMSAxMCAwIi8+CiAgPHBhdGggZD0iTTggOWwyLjgtMi42Ii8+Cjwvc3ZnPgo=") center / contain no-repeat;
 	filter: monochrome(var(--t1) 0);
 }
 
-#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico > *,
 .wgc[data-widget='agent-quota/agents'] .wgc-ico > * {
 	visibility: hidden;
 }

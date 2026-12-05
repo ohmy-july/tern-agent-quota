@@ -7,8 +7,9 @@ local CLAUDE_BETA_HEADER = "oauth-2025-04-20"
 local CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
 local KEYCHAIN_TIMEOUT_MS = 10000
 
--- Tern may be launched from the Dock without the login PATH, so also look in the usual install dirs.
-local BIN_DIRS_HOME = { "/.local/bin" }
+-- Tern may be launched from the Dock without the login PATH, so also look in the usual install dirs, those of the
+-- common version managers (Volta, Bun, mise, asdf, pnpm, npm's prefix) and every nvm Node (stat checks only).
+local BIN_DIRS_HOME = { "/.local/bin", "/.volta/bin", "/.bun/bin", "/.local/share/mise/shims", "/.asdf/shims", "/Library/pnpm", "/.npm-global/bin" }
 local BIN_DIRS_ABS = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 
@@ -855,12 +856,30 @@ local function path_exists(path: string): boolean
 	return ok and exists == true
 end
 
-local function bin_dirs(): { string }
+-- Where a CLI is found, by name: a hit is kept while the file is still there, a miss for 10 minutes (Refresh forgets
+-- both), so the directory scans do not run on every pass. The absolute path is what gets run, with no PATH of the
+-- plugin's: the process keeps the PATH Tern gives it (the login shell's), so a Node CLI still finds `node`.
+local bin_cache: { [string]: { path: string?, at: number } } = {}
+
+local function find_bin(name: string): string?
+	local now_ms = now_epoch_ms()
+	local hit = bin_cache[name]
+	if hit and hit.path and path_exists(hit.path) then
+		return hit.path
+	elseif hit and not hit.path and now_ms - hit.at < 600 * 1000 then
+		return nil
+	end
 	local dirs: { string } = {}
 	local home = home_dir()
 	if home then
 		for _, rel in ipairs(BIN_DIRS_HOME) do
 			table.insert(dirs, home .. rel)
+		end
+		local ok_list, versions = pcall(tern.fs.list, home .. "/.nvm/versions/node")
+		if ok_list and type(versions) == "table" then
+			for i = #versions, 1, -1 do
+				table.insert(dirs, home .. "/.nvm/versions/node/" .. versions[i] .. "/bin")
+			end
 		end
 	end
 	for _, d in ipairs(BIN_DIRS_ABS) do
@@ -869,26 +888,15 @@ local function bin_dirs(): { string }
 	for d in string.gmatch(tern.getenv("PATH") or "", "[^:]+") do
 		table.insert(dirs, d)
 	end
-	return dirs
-end
-
-local function find_bin(name: string): string?
-	for _, d in ipairs(bin_dirs()) do
+	for _, d in ipairs(dirs) do
 		local p = d .. "/" .. name
 		if path_exists(p) then
+			bin_cache[name] = { path = p, at = now_ms }
 			return p
 		end
 	end
+	bin_cache[name] = { path = nil, at = now_ms }
 	return nil
-end
-
-local function resolve_agy_bin(): (string, { [string]: string }?)
-	local env: { [string]: string }? = nil
-	local extra = table.concat(bin_dirs(), ":")
-	if extra ~= "" then
-		env = { PATH = extra }
-	end
-	return find_bin("agy") or "agy", env
 end
 
 local function poll_agy()
@@ -901,13 +909,17 @@ local function poll_agy()
 	end
 	agy_in_flight = true
 
-	local bin, env = resolve_agy_bin()
+	local bin = find_bin("agy")
+	if not bin then
+		agy_in_flight = false
+		return
+	end
 	local argv = { bin }
 	for _, arg in ipairs(AGY_ARGS) do
 		table.insert(argv, arg)
 	end
 
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS, env = env }, function(res)
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS }, function(res)
 		agy_in_flight = false
 		if unloaded or not detected.agy then
 			return
@@ -1894,11 +1906,6 @@ local function sub_fetch(id: string, url: string, opts: { [string]: any }, done:
 	end
 end
 
-local function bin_env(): { [string]: string }?
-	local extra = table.concat(bin_dirs(), ":")
-	return if extra ~= "" then { PATH = extra } else nil
-end
-
 -- --- Codex: `codex app-server` (stdio JSON-RPC), the same rate limits the Codex CLI shows ---
 
 local function codex_home(): string?
@@ -2038,7 +2045,6 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		done(out)
 	end
 	local ok, res = pcall(tern.process.spawn, { bin, "app-server" }, {
-		env = bin_env(),
 		cwd = home_dir(),
 		-- Lines carry account details: they are parsed, never logged.
 		stdout = function(line: string)
@@ -4292,6 +4298,7 @@ local function refresh_now()
 		-- Refresh asks Copilot again with the GitHub CLI's token even after a "no Copilot" answer.
 		pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
 		subs_cfg.gh_block = nil
+		table.clear(bin_cache)
 		detect_once()
 		if claude_delay_ms <= CLAUDE_POLL_MS then
 			poll_claude()
