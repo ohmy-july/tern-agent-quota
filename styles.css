@@ -163,6 +163,16 @@
 	min-width: 0;
 }
 
+/* An outline on the list's buttons (Connect, Disconnect, Confirm, Cancel, Manage, Done). */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'] .wgc-btn.wgc-plugin-act,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-head'] .wgc-btn.wgc-plugin-act,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] .wgc-btn.wgc-plugin-act,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] .wgc-btn.wgc-plugin-act {
+	border: 1px solid var(--l2);
+	border-radius: 6px;
+	padding: 1px 8px;
+}
+
 /* "Subscriptions" / "API credit" inside the list. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] {
 	min-height: 0;

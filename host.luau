@@ -1042,7 +1042,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	},
 }
 
-local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true }
+local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true, shell = true }
 for _, p in ipairs(BUILTIN_PROVIDERS) do
 	RESERVED_IDS[p.id] = true
 end
@@ -1366,10 +1366,10 @@ local function load_config(): Config
 						table.insert(cfg.provider_ids, e.id)
 					end
 					local p, err = custom_provider(e)
-					if p and seen[p.id] then
+					if p and seen[string.lower(p.id)] then
 						config_warn("duplicate provider id '" .. p.id .. "'")
 					elseif p then
-						seen[p.id] = true
+						seen[string.lower(p.id)] = true
 						table.insert(cfg.providers, p)
 					else
 						config_warn(err or "invalid provider entry")
@@ -1558,6 +1558,9 @@ local function run_key_command(id: string, argv: { string })
 		return
 	end
 	run_for_key(run, signature, "key_command for " .. id, argv, nil, function(out)
+		if not gate.enabled(id) then
+			return false
+		end
 		local value = string.match(out, "^%s*([^%s]+)")
 		command_values[id] = value
 		return value ~= nil
@@ -3194,7 +3197,9 @@ local function detect_credit_providers(): boolean
 			if set_credit_key(p, nil) then
 				changed = true
 			end
-			polls.drop("credit:" .. p.id)
+			if not gate.broken then
+				polls.drop("credit:" .. p.id)
+			end
 			continue
 		end
 		if argv then
@@ -3230,8 +3235,7 @@ local function detect_credit_providers(): boolean
 		end
 	end
 	-- Name first, then source: an earlier name wins wherever it is set (MiniMax: the Coding Plan key over a
-	-- general one). A missing subscription key does not by itself start the login-shell capture; the names are
-	-- captured whenever it runs for a credit key.
+	-- general one).
 	local function sub_key(id: string, names: { string }): string?
 		if command_values[id] then
 			return command_values[id]
@@ -3273,6 +3277,9 @@ local function detect_credit_providers(): boolean
 			end
 			local key = sub_key(id, sk.env)
 			keyed[id] = key ~= nil
+			if not key and not argv then
+				unresolved = true
+			end
 			if set_sub_present(sk.sub, key ~= nil, key) then
 				changed = true
 			end
@@ -4784,7 +4791,7 @@ sources.block = function(connected: number): Node
 			end
 			local kids: { Node } = { ui.node("text", { key = "t", spans = spans }), ui.node("row", { key = "space", grow = 1 }) }
 			for j, a in ipairs(r.actions or {}) do
-				table.insert(kids, ui.button(a.label, { key = "b" .. tostring(j), size = "sm", variant = if a.id == "confirm" or a.id == "connect" then nil else "quiet", actions = { click = "src " .. tostring(r.id) .. " " .. a.id } }))
+				table.insert(kids, ui.button(a.label, { key = "b" .. tostring(j), size = "sm", actions = { click = "src " .. tostring(r.id) .. " " .. a.id } }))
 			end
 			table.insert(lines, ui.node("row", { key = "r" .. tostring(i), gap = "sm", align = "center" }, kids))
 		end
@@ -5195,7 +5202,7 @@ detect_once = function()
 	-- What a source that is off leaves behind (numbers restored at load, its graph history) goes too.
 	local pruned = false
 	for id in pairs(history) do
-		if (gate.ids[id] and not on[id]) or (id == "agents" and next(on) == nil) then
+		if not broken and (gate.ids[id] and not on[id]) or (id == "agents" and next(on) == nil) then
 			history[id] = nil
 			pruned = true
 		end
@@ -5207,7 +5214,7 @@ detect_once = function()
 		refresh_ui()
 	end
 	for id in pairs(gate.ids) do
-		if not on[id] then
+		if not broken and not on[id] then
 			polls.drop(id)
 		end
 	end
@@ -5218,7 +5225,9 @@ detect_once = function()
 		set_detected("claude", false)
 		latest.claude = nil
 		last_claude_err = nil
-		pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+		if not broken then
+			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+		end
 	elseif (home and path_exists(home .. CLAUDE_CREDS_REL)) or find_bin("claude") then
 		set_detected("claude", true)
 	elseif tern.runtime.os ~= "macos" then
