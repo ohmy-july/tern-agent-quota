@@ -27,7 +27,10 @@ type Gate = {
 	ids: { [string]: boolean },
 	paths: { string },
 	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }),
-	clicks: () -> ({ [string]: boolean }, { [string]: boolean }),
+	clicks: () -> ({ [string]: any }, { [string]: any }),
+	credit_ids: { [string]: boolean },
+	hosts: { [string]: string },
+	keyname: { [string]: string },
 	enabled: (id: string) -> boolean,
 	on: { [string]: boolean },
 	broken: boolean,
@@ -43,9 +46,14 @@ local gate: Gate = {
 	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 		return {}, true, {}
 	end,
-	clicks = function(): ({ [string]: boolean }, { [string]: boolean })
+	clicks = function(): ({ [string]: any }, { [string]: any })
 		return {}, {}
 	end,
+	-- Built-in API credit providers (config providers are known by their `providers[].id`).
+	credit_ids = { opengateway = true, openrouter = true },
+	hosts = {},
+	-- What was found for a source before it is connected: the variable name, "kv <key>" or "key_command".
+	keyname = {},
 	enabled = function(_id: string): boolean
 		return false
 	end,
@@ -1166,13 +1174,15 @@ type Config = {
 	provider_ids: { string }, -- raw `providers[].id`, valid or not
 }
 
--- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`. Every existing
--- config.json (data dir and plugin dir) is read and their lists are merged; `disable` always wins, also over a click.
--- `shell` (the login-shell capture) works the same way, with `shell_env: true` / `false` in place of enable/disable.
+-- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`, for subscription
+-- sources, API credit providers (built-in and config `providers`, by lower-case id) and `shell` (the login-shell
+-- capture, with `shell_env: true` / `false` in place of enable/disable). Every existing config.json (data dir and
+-- plugin dir) is read and their lists are merged; `disable` always wins, also over a click. A Connect of a config
+-- provider holds the host of its `url` and lapses when that host changes; `enable` is consent by itself.
 -- Fail closed: an existing file that cannot be read or parsed as an object, an `enable`/`disable` that is not a list
--- of strings, an unknown id or a `shell_env` that is not a boolean leaves every source (and the shell) off, whatever
--- was clicked. kv `connected`/`disconnected` are written only by the Confirm and Disconnect handlers; no other kv key
--- (older versions' included) can turn anything on. Returns (on, broken, off in config).
+-- of strings, an id that is none of the above or a `shell_env` that is not a boolean leaves every source (and the
+-- shell) off, whatever was clicked. kv `connected`/`disconnected` are written only by the Confirm and Disconnect
+-- handlers; no other kv key (older versions' included) can turn anything on. Returns (on, broken, off in config).
 gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	-- One file as a JSON object, or nil. A top level that is not an object (`[]` decodes to an empty table too,
 	-- so the text is checked) does not count.
@@ -1193,6 +1203,9 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	local on: { [string]: boolean } = {}
 	local off: { [string]: boolean } = {}
 	local bad = false
+	local raws: { { path: string, raw: any } } = {}
+	-- Config providers: lower-case id -> the host of its url (first file wins, as for the providers themselves).
+	local hosts: { [string]: string } = {}
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
 			local raw = read_object(path)
@@ -1200,53 +1213,77 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 				bad = true
 				config_warn(path .. " could not be read as a JSON object")
 			else
-				for _, field in ipairs({ "enable", "disable" }) do
-					local list = raw[field]
-					if list ~= nil then
-						local n = 0
-						if type(list) == "table" then
-							for _ in pairs(list) do
-								n += 1
-							end
-						end
-						if type(list) ~= "table" or n ~= #list then
-							bad = true
-							config_warn(path .. ": " .. field .. " must be a list of source ids")
-						else
-							for _, v in ipairs(list) do
-								local id = if type(v) == "string" then string.lower(trim(v)) else nil
-								if id and gate.ids[id] then
-									if field == "enable" then
-										on[id] = true
-									else
-										off[id] = true
-									end
-								else
-									bad = true
-									config_warn(path .. ": unknown " .. field .. " entry " .. (if type(v) == "string" then "'" .. v .. "'" else type(v)))
-								end
+				table.insert(raws, { path = path, raw = raw })
+				if type(raw.providers) == "table" then
+					for _, e in ipairs(raw.providers) do
+						if type(e) == "table" and type(e.id) == "string" and e.id ~= "" then
+							local id = string.lower(e.id)
+							if hosts[id] == nil then
+								local host = if type(e.url) == "string" then string.match(e.url, "^https?://([^/?#]*)") else nil
+								hosts[id] = string.lower(host or "")
 							end
 						end
 					end
 				end
-				if raw.shell_env == true then
-					on.shell = true
-				elseif raw.shell_env == false then
-					off.shell = true
-				elseif raw.shell_env ~= nil then
-					bad = true
-					config_warn(path .. ": shell_env must be true or false")
-				end
 			end
 		end
 	end
+	gate.hosts = hosts
+	local function known(id: string): boolean
+		return gate.ids[id] == true or gate.credit_ids[id] == true or id == "shell" or hosts[id] ~= nil
+	end
+	for _, item in ipairs(raws) do
+		local path, raw = item.path, item.raw
+		for _, field in ipairs({ "enable", "disable" }) do
+			local list = raw[field]
+			if list ~= nil then
+				local n = 0
+				if type(list) == "table" then
+					for _ in pairs(list) do
+						n += 1
+					end
+				end
+				if type(list) ~= "table" or n ~= #list then
+					bad = true
+					config_warn(path .. ": " .. field .. " must be a list of source ids")
+				else
+					for _, v in ipairs(list) do
+						local id = if type(v) == "string" then string.lower(trim(v)) else nil
+						if id and id ~= "shell" and known(id) then
+							if field == "enable" then
+								on[id] = true
+							else
+								off[id] = true
+							end
+						else
+							bad = true
+							config_warn(path .. ": unknown " .. field .. " entry " .. (if type(v) == "string" then "'" .. v .. "'" else type(v)))
+						end
+					end
+				end
+			end
+		end
+		if raw.shell_env == true then
+			on.shell = true
+		elseif raw.shell_env == false then
+			off.shell = true
+		elseif raw.shell_env ~= nil then
+			bad = true
+			config_warn(path .. ": shell_env must be true or false")
+		end
+	end
 	if bad then
-		config_warn("config.json has a problem: every subscription source and the login-shell capture are off until it is fixed")
+		config_warn("config.json has a problem: every source (subscriptions, API credit) and the login-shell capture are off until it is fixed")
 		return {}, true, {}
 	end
 	local connected, disconnected = gate.clicks()
-	for id in pairs(connected) do
-		on[id] = true
+	for id, consent in pairs(connected) do
+		-- A config provider's Connect holds its url's host; another host (or a provider no longer configured) needs a
+		-- new Connect.
+		local custom = hosts[id] ~= nil and not gate.credit_ids[id] and not gate.ids[id]
+		if known(id) and ((custom and consent == hosts[id]) or (not custom and consent == true)) then
+			on[id] = true
+		end
 	end
 	for id in pairs(disconnected) do
 		on[id] = nil
@@ -1262,16 +1299,17 @@ gate.enabled = function(id: string): boolean
 	return on[string.lower(id)] == true
 end
 
--- kv `connected` and `disconnected`: { [id] = true }, written only by the Confirm and Disconnect handlers.
-gate.clicks = function(): ({ [string]: boolean }, { [string]: boolean })
-	local out: { { [string]: boolean } } = {}
+-- kv `connected` and `disconnected`: { [id] = true | "<host>" } (a config provider's Connect holds its url's host),
+-- written only by the Confirm and Disconnect handlers.
+gate.clicks = function(): ({ [string]: any }, { [string]: any })
+	local out: { { [string]: any } } = {}
 	for i, key in ipairs({ "connected", "disconnected" }) do
-		local set: { [string]: boolean } = {}
+		local set: { [string]: any } = {}
 		local ok_kv, raw = pcall(tern.kv.get, key)
 		if ok_kv and type(raw) == "table" then
 			for id, flag in pairs(raw) do
-				if type(id) == "string" and (gate.ids[id] or id == "shell") and flag == true then
-					set[id] = true
+				if type(id) == "string" and string.match(id, "^[%w_%-]+$") and (flag == true or type(flag) == "string") then
+					set[string.lower(id)] = flag
 				end
 			end
 		end
@@ -1505,6 +1543,10 @@ local function capture_shell_env(wanted: { [string]: boolean })
 end
 
 local function run_key_command(id: string, argv: { string })
+	-- Only for a source that is on: a key_command may prompt, and its output is a key.
+	if not gate.enabled(id) then
+		return
+	end
 	local run = command_runs[id]
 	if not run then
 		run = { running = false }
@@ -1590,6 +1632,10 @@ poll_credit = function(id: string)
 	local p = credit_by_id[id]
 	local st = credit_state[id]
 	if unloaded or not p or not st or st.in_flight or st.key == "" then
+		return
+	end
+	-- Right before the key leaves: a provider that was disconnected (or left `enable`) is not asked.
+	if not gate.enabled(p.id) then
 		return
 	end
 	if st.endpoint > #p.endpoints then
@@ -3068,7 +3114,15 @@ local function detect_credit_providers(): boolean
 	-- keys anyway, never with its key_command or the login shell, and nothing of it is kept.
 	local sub_keys: { { sub: SubProvider, env: { string } } } = {}
 	local sub_dropped = false
-	local shell_wanted = table.clone(wanted)
+	-- The login shell is asked only for the names of sources that are on.
+	local shell_wanted: { [string]: boolean } = {}
+	for _, p in ipairs(list) do
+		if cfg.on[string.lower(p.id)] then
+			for _, n in ipairs(p.env) do
+				shell_wanted[n] = true
+			end
+		end
+	end
 	for _, sp in ipairs(SUB_PROVIDERS) do
 		local names = sp.env
 		if names then
@@ -3116,12 +3170,47 @@ local function detect_credit_providers(): boolean
 			command_values[id] = nil
 		end
 	end
+	local keyname: { [string]: string } = {}
 	for _, p in ipairs(list) do
+		local gid = string.lower(p.id)
 		local argv = cfg.key_command[p.id]
+		if not cfg.on[gid] then
+			-- Not connected: only which name is set, for the Sources list (no request, no key_command, no shell, and
+			-- the value is neither kept nor shown). Its state and saved numbers go.
+			if argv then
+				keyname[gid] = "key_command"
+			end
+			for _, name in ipairs(p.env) do
+				local v = tern.getenv(name)
+				if not keyname[gid] and ((type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name })) then
+					keyname[gid] = name
+				end
+			end
+			local ok_kv, kv_val = pcall(tern.kv.get, p.id .. "_api_key")
+			if not keyname[gid] and ok_kv and type(kv_val) == "string" and kv_val ~= "" then
+				keyname[gid] = "kv " .. p.id .. "_api_key"
+			end
+			if set_credit_key(p, nil) then
+				changed = true
+			end
+			polls.drop("credit:" .. p.id)
+			continue
+		end
 		if argv then
 			run_key_command(p.id, argv)
 		end
 		local key = find_key(p, profiles, extra, cfg.shell_env)
+		if key then
+			-- Which name it came from, for the Sources line (never the value).
+			keyname[gid] = if command_values[p.id] then "key_command" else p.env[1]
+			for _, name in ipairs(p.env) do
+				local v = tern.getenv(name)
+				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) or (cfg.shell_env and shell_values[name]) then
+					keyname[gid] = if command_values[p.id] then "key_command" else name
+					break
+				end
+			end
+		end
 		if not key and not argv then
 			unresolved = true
 		end
@@ -3189,6 +3278,7 @@ local function detect_credit_providers(): boolean
 		end
 	end
 	gate.keyed = keyed
+	gate.keyname = keyname
 	if unresolved and cfg.shell_env then
 		capture_shell_env(shell_wanted)
 	end
@@ -3729,16 +3819,17 @@ local function fit_sections(sections: { CardSection }, other_rows: number, shown
 	end
 end
 
--- === Sources: connecting and disconnecting subscription sources ===
--- Before a source is connected only stat checks run (gate.found) and, for API-key sources, whether a key is there
--- (gate.keyed). Connect asks to Confirm with a line saying what the source reads, runs and sends; only Confirm
--- (while that Connect is pending, at most 60 s) writes kv `connected`. Disconnect writes kv `disconnected` and
--- forgets the source's numbers, history, pin and "seen" mark.
-type SourceInfo = { id: string, name: string, logo: string?, does: string }
+-- === Sources: connecting and disconnecting subscriptions and API credit providers ===
+-- Before a source is connected only stat checks run (gate.found) and, for API-key sources, whether a key name is set
+-- (gate.keyed / gate.keyname). Connect asks to Confirm with a line saying what the source reads, runs and sends; only
+-- Confirm (while that Connect is pending, at most 60 s) writes kv `connected`. Disconnect writes kv `disconnected`
+-- and forgets the source's numbers, history, pin and "seen" mark. Row ids: `src-head` (Done), `src-sum` (Manage),
+-- `src:<id>` (Connect, Disconnect), `ask:<id>` (Confirm, Cancel).
+type SourceInfo = { id: string, name: string, logo: string?, does: string, credit: boolean? }
 local sources: {
 	list: { SourceInfo },
-	by_id: { [string]: SourceInfo },
 	PENDING_MS: number,
+	info: (id: string) -> SourceInfo?,
 	count: () -> number,
 	status: (id: string) -> (string, string?),
 	rows: (connected: number) -> { WidgetCardRow },
@@ -3756,10 +3847,11 @@ local sources: {
 		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
 		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
 		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
-		{ id = "shell", name = "Login shell", logo = nil, does = "Runs your login shell ($SHELL -l -i) after load and on Refresh to find API keys your startup files compute; keeps only those keys." },
 	},
-	by_id = {},
 	PENDING_MS = 60 * 1000,
+	info = function(_id: string): SourceInfo?
+		return nil
+	end,
 	count = function(): number
 		return 0
 	end,
@@ -3783,15 +3875,56 @@ local sources: {
 	end,
 }
 do
-	for _, info in ipairs(sources.list) do
-		sources.by_id[info.id] = info
+	local SHELL: SourceInfo = { id = "shell", name = "Login shell", logo = nil, does = "Runs your login shell ($SHELL -l -i) after load and on Refresh to find API keys your startup files compute; keeps only those keys." }
+
+	-- The credit provider behind a lower-case source id (built-in or from config.json).
+	local function provider(id: string): CreditProvider?
+		for _, p in ipairs(credit_providers) do
+			if string.lower(p.id) == id then
+				return p
+			end
+		end
+		return nil
 	end
 
-	-- Connected subscription sources (the login shell is not counted).
+	-- A credit provider's line: what is sent, to which host, how often. The variable name, never the value.
+	local function credit_info(p: CreditProvider): SourceInfo
+		local id = string.lower(p.id)
+		local host = string.match(p.endpoints[1].url, "^https?://([^/?#]+)") or "?"
+		local name = gate.keyname[id]
+		local what = if name == "key_command" then "the key your key_command prints"
+			elseif name and string.sub(name, 1, 3) == "kv " then "the key in plugin kv " .. string.sub(name, 4)
+			elseif name then "your " .. name
+			else "your API key"
+		local header = if string.lower(p.header) ~= "authorization" then " in header " .. p.header else ""
+		local mins = math.floor(p.poll_ms / 60000)
+		return {
+			id = id,
+			name = p.name,
+			logo = p.logo or p.id,
+			does = string.format("Sends %s%s to %s every %d min (balance only).", what, header, host, mins),
+			credit = true,
+		}
+	end
+
+	sources.info = function(id: string): SourceInfo?
+		for _, info in ipairs(sources.list) do
+			if info.id == id then
+				return info
+			end
+		end
+		if id == "shell" then
+			return SHELL
+		end
+		local p = provider(id)
+		return if p then credit_info(p) else nil
+	end
+
+	-- Connected sources, subscriptions and credit providers (the login shell is not counted).
 	sources.count = function(): number
 		local n = 0
 		for id in pairs(gate.on) do
-			if gate.ids[id] then
+			if id ~= "shell" and sources.info(id) then
 				n += 1
 			end
 		end
@@ -3805,7 +3938,7 @@ do
 		elseif id == "claude" then
 			local c = latest.claude
 			if c and c.ok then
-				return "Connected", "ok"
+				return if c.expired then "Login expired" else "Connected", if c.expired then "warn" else "ok"
 			elseif c then
 				return if c.expired then "Login expired" else "Unavailable", "warn"
 			elseif last_claude_err then
@@ -3819,6 +3952,18 @@ do
 				return "Connected", "ok"
 			elseif last_agy_err then
 				return "Error: " .. tostring(last_agy_msg), "warn"
+			end
+			return "Checking…", "muted"
+		end
+		local cp = provider(id)
+		if cp and not sub_by_id[id] or (cp and subs_cfg.off[id]) then
+			local cst = credit_state[cp.id]
+			if not cst then
+				return "No API key found", "warn"
+			elseif cst.sample and credit_usable(cst.sample) then
+				return "Connected", "ok"
+			elseif cst.sample then
+				return "Credit unavailable", "warn"
 			end
 			return "Checking…", "muted"
 		end
@@ -3846,13 +3991,18 @@ do
 	end
 
 	sources.status = function(id: string): (string, string?)
+		local credit = provider(id) ~= nil and (not gate.ids[id] or subs_cfg.off[id] == true)
 		if gate.on[id] then
 			return connected_status(id)
 		elseif gate.off[id] then
 			return "Off in config.json", "muted"
-		elseif gate.found[id] then
+		elseif credit and gate.keyname[id] == "key_command" then
+			return "Configured (key command)", nil
+		elseif credit and gate.keyname[id] then
+			return "API key found", nil
+		elseif not credit and gate.found[id] then
 			return "Detected", nil
-		elseif gate.keyed[id] then
+		elseif not credit and gate.keyed[id] then
 			return "API key found", nil
 		elseif id == "shell" and tern.runtime.os ~= "windows" then
 			return "Available", "muted"
@@ -3863,10 +4013,19 @@ do
 	local function new_count(): number
 		local _, disconnected = gate.clicks()
 		local n = 0
-		for id in pairs(gate.ids) do
-			if not gate.on[id] and not gate.off[id] and not disconnected[id] and (gate.found[id] or gate.keyed[id]) then
-				n += 1
+		local function check(id: string)
+			if not gate.on[id] and not gate.off[id] and not disconnected[id] then
+				local text = sources.status(id)
+				if text == "Detected" or text == "API key found" or text == "Configured (key command)" then
+					n += 1
+				end
 			end
+		end
+		for id in pairs(gate.ids) do
+			check(id)
+		end
+		for _, p in ipairs(credit_providers) do
+			check(string.lower(p.id))
 		end
 		return n
 	end
@@ -3880,53 +4039,75 @@ do
 		return pd ~= nil and pd.id == id and now_epoch_ms() < pd.until_ms
 	end
 
-	-- The list: one row per source that is connected, detected, keyed or off in config.json. A source not detected
-	-- here is left out (README lists what each one needs); with no subscription to list, one line says so.
+	-- The list: a section of subscriptions and one of API credit (with the login shell, which finds keys), one row
+	-- per source that is connected, detected, keyed or off in config.json. A source not found here is left out
+	-- (README lists what each one needs); with nothing to list, one line says so.
 	sources.rows = function(connected: number): { WidgetCardRow }
 		local rows: { WidgetCardRow } = {}
 		table.insert(rows, {
 			id = "src-head",
-			label = if connected == 0 then "Connect your subscriptions" else "Sources",
+			label = if connected == 0 then "Connect your sources" else "Sources",
 			text = " ",
 			tone = "head src-head",
 			actions = if connected > 0 then { { id = "done", label = "Done" } } else nil,
 		})
 		if gate.broken then
 			table.insert(rows, { label = "config.json has a problem: every source is off", text = "see Tern's log", tone = "warn src-note" })
+			return rows
 		end
-		local listed = 0
+		local subs: { SourceInfo } = {}
 		for _, info in ipairs(sources.list) do
-			local text, tone = sources.status(info.id)
-			if text ~= "" and not (gate.broken and not gate.on[info.id]) then
-				if gate.ids[info.id] then
-					listed += 1
-				end
-				local button: { id: string, label: string }? = nil
-				if gate.on[info.id] then
-					button = { id = "disconnect", label = "Disconnect" }
-				elseif not gate.off[info.id] and not gate.broken and not pending_for(info.id) then
-					button = { id = "connect", label = "Connect" }
-				end
-				table.insert(rows, {
-					id = "src-" .. info.id,
-					label = info.name,
-					text = text,
-					tone = "src" .. (if tone then " " .. tone else "") .. logo_word(info),
-					actions = if button then { button } else nil,
-				})
-				if pending_for(info.id) then
-					table.insert(rows, {
-						id = "src-" .. info.id .. "-ok",
-						label = info.does,
-						text = " ",
-						tone = "src-ask",
-						actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
-					})
-				end
+			-- A config provider that took a subscription's id stands in for it (as an API credit provider).
+			if not (subs_cfg.off[info.id] and provider(info.id)) then
+				table.insert(subs, info)
 			end
 		end
-		if listed == 0 and not gate.broken then
-			table.insert(rows, 2, { label = "No subscription logins detected", text = " ", tone = "muted src-note" })
+		local credits: { SourceInfo } = {}
+		for _, p in ipairs(credit_providers) do
+			table.insert(credits, credit_info(p))
+		end
+		table.insert(credits, SHELL)
+		local listed = 0
+		for _, group in ipairs({ { title = "Subscriptions", items = subs }, { title = "API credit", items = credits } }) do
+			local head_at = #rows + 1
+			local any = false
+			for _, info in ipairs(group.items) do
+				local text, tone = sources.status(info.id)
+				if text ~= "" then
+					if info.id ~= "shell" then
+						listed += 1
+						any = true
+					end
+					local button: { id: string, label: string }? = nil
+					if gate.on[info.id] then
+						button = { id = "disconnect", label = "Disconnect" }
+					elseif not gate.off[info.id] and not pending_for(info.id) then
+						button = { id = "connect", label = "Connect" }
+					end
+					table.insert(rows, {
+						id = "src:" .. info.id,
+						label = info.name,
+						text = text,
+						tone = "src" .. (if tone then " " .. tone else "") .. logo_word(info),
+						actions = if button then { button } else nil,
+					})
+					if pending_for(info.id) then
+						table.insert(rows, {
+							id = "ask:" .. info.id,
+							label = info.does,
+							text = " ",
+							tone = "src-ask",
+							actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
+						})
+					end
+				end
+			end
+			if any then
+				table.insert(rows, head_at, { label = group.title, text = " ", tone = "src-group" })
+			end
+		end
+		if listed == 0 then
+			table.insert(rows, 2, { label = "No logins or API keys detected", text = " ", tone = "muted src-note" })
 		end
 		return rows
 	end
@@ -3947,9 +4128,15 @@ do
 	-- each, so a source the user turned on never just stays invisible. Not selectable for the bar.
 	sources.missing = function(): { WidgetCardRow }
 		local rows: { WidgetCardRow } = {}
+		local function add(info: SourceInfo, shown: boolean)
+			if gate.on[info.id] and not shown then
+				local text, tone = connected_status(info.id)
+				table.insert(rows, { label = info.name, text = text, tone = "head " .. (tone or "muted") .. logo_word(info) })
+			end
+		end
 		for _, info in ipairs(sources.list) do
 			local id = info.id
-			if gate.on[id] and gate.ids[id] then
+			if not (subs_cfg.off[id] and provider(id)) then
 				local shown = false
 				if id == "claude" then
 					shown = detected.claude
@@ -3959,11 +4146,12 @@ do
 					local st = sub_state[id]
 					shown = st ~= nil and not st.hidden and st.sample ~= nil
 				end
-				if not shown then
-					local text, tone = connected_status(id)
-					table.insert(rows, { label = info.name, text = text, tone = "head " .. (tone or "muted") .. logo_word(info) })
-				end
+				add(info, shown)
 			end
+		end
+		for _, p in ipairs(credit_providers) do
+			local st = credit_state[p.id]
+			add(credit_info(p), st ~= nil and st.sample ~= nil)
 		end
 		return rows
 	end
@@ -4190,7 +4378,7 @@ end
 
 local function render_claude(): WidgetView?
 	if not detected.claude then
-		return { text = "Not detected", icon = "provider-anthropic", tone = "muted" }
+		return { text = if gate.on.claude then "Not detected" else "Not connected", icon = "provider-anthropic", tone = "muted" }
 	end
 	local c = latest.claude
 	if not c then
@@ -4216,7 +4404,7 @@ end
 
 local function render_agy(): WidgetView?
 	if not detected.agy then
-		return { text = "Not detected", icon = "provider-google-antigravity", tone = "muted" }
+		return { text = if gate.on.agy then "Not detected" else "Not connected", icon = "provider-google-antigravity", tone = "muted" }
 	end
 	local a = latest.agy
 	if not a then
@@ -4228,7 +4416,7 @@ end
 local function render_sub(p: SubProvider): WidgetView?
 	local st = sub_state[p.id]
 	if not st or st.hidden then
-		return { text = "Not detected", icon = p.icon, tone = "muted" }
+		return { text = if not gate.on[p.id] then "Not connected" elseif st then "No usage yet" else "Not detected", icon = p.icon, tone = "muted" }
 	end
 	local smp = st.sample
 	if not smp then
@@ -4252,7 +4440,7 @@ end
 local function render_credit(p: CreditProvider): WidgetView?
 	local st = credit_state[p.id]
 	if not st then
-		return { text = "Not detected", icon = p.icon, tone = "muted" }
+		return { text = if gate.on[string.lower(p.id)] then "Not detected" else "Not connected", icon = p.icon, tone = "muted" }
 	end
 	local s = st.sample
 	if not s then
@@ -4325,7 +4513,9 @@ end
 sources.act = function(row: string, act: string): boolean
 	local function save_clicks(id: string, connect: boolean)
 		local connected, disconnected = gate.clicks()
-		connected[id] = if connect then true else nil
+		-- A config provider's consent holds the host its key goes to (see gate.scan).
+		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id] and not gate.ids[id]
+		connected[id] = if not connect then nil elseif custom then gate.hosts[id] else true
 		disconnected[id] = if connect then nil else true
 		pcall(tern.kv.set, "connected", connected)
 		pcall(tern.kv.set, "disconnected", disconnected)
@@ -4363,6 +4553,18 @@ sources.act = function(row: string, act: string): boolean
 			shell_values = {}
 			shell_run.done = false
 		end
+		-- An API credit provider: its pick, saved balance and key_command result.
+		for _, cp in ipairs(credit_providers) do
+			if string.lower(cp.id) == id then
+				if read_pin(PIN_API_KEY) == cp.id then
+					pcall(tern.kv.set, PIN_API_KEY, nil)
+				end
+				polls.drop("credit:" .. cp.id)
+				polls.drop("run:" .. cp.id)
+				command_values[cp.id] = nil
+				command_runs[cp.id] = nil
+			end
+		end
 	end
 	if row == "src-sum" and act == "manage" then
 		gate.managing = true
@@ -4370,10 +4572,11 @@ sources.act = function(row: string, act: string): boolean
 		gate.managing = false
 		gate.pending = nil
 	else
-		local id, confirm_row = string.match(row, "^src%-(%a+)(%-?o?k?)$")
-		if not id or not sources.by_id[id] then
+		local kind, id = string.match(row, "^(%a+):([%w_%-]+)$")
+		if not id or (kind ~= "src" and kind ~= "ask") or not sources.info(id) then
 			return false
 		end
+		local confirm_row = if kind == "ask" then "-ok" else ""
 		local pd = gate.pending
 		if act == "connect" and confirm_row == "" then
 			-- Only a source that config.json leaves free; nothing runs yet.
@@ -4561,7 +4764,7 @@ local function body_lines(cx: BlockCx): number
 	return math.max(6, cx.rows - HEADER_LINES)
 end
 
--- The Sources list as a block card: each card row becomes a line with its buttons (`src:<row>:<button>` actions).
+-- The Sources list as a block card: each card row becomes a line with its buttons (`src <row> <button>` actions).
 sources.block = function(connected: number): Node
 	local ui = tern.ui
 	local lines: { Node } = {}
@@ -4575,7 +4778,7 @@ sources.block = function(connected: number): Node
 			end
 			local kids: { Node } = { ui.node("text", { key = "t", spans = spans }), ui.node("row", { key = "space", grow = 1 }) }
 			for j, a in ipairs(r.actions or {}) do
-				table.insert(kids, ui.button(a.label, { key = "b" .. tostring(j), size = "sm", variant = if a.id == "confirm" or a.id == "connect" then nil else "quiet", actions = { click = "src:" .. tostring(r.id) .. ":" .. a.id } }))
+				table.insert(kids, ui.button(a.label, { key = "b" .. tostring(j), size = "sm", variant = if a.id == "confirm" or a.id == "connect" then nil else "quiet", actions = { click = "src " .. tostring(r.id) .. " " .. a.id } }))
 			end
 			table.insert(lines, ui.node("row", { key = "r" .. tostring(i), gap = "sm", align = "center" }, kids))
 		end
@@ -4704,8 +4907,8 @@ tern.block.define("quota", {
 	event = function(_state: QuotaBlockState, ev: any, _cx: BlockCx)
 		if ev.ev == "action" and ev.act == "refresh" then
 			refresh_now()
-		elseif ev.ev == "action" and type(ev.act) == "string" and string.sub(ev.act, 1, 4) == "src:" then
-			local row, act = string.match(ev.act, "^src:([%w%-]+):(%a+)$")
+		elseif ev.ev == "action" and type(ev.act) == "string" and string.sub(ev.act, 1, 4) == "src " then
+			local row, act = string.match(ev.act, "^src (%S+) (%a+)$")
 			if row and act then
 				sources.act(row, act)
 			end
@@ -4830,7 +5033,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	if type(ev) ~= "table" or type(ev.row) ~= "string" then
 		return nil
 	end
-	if string.sub(ev.row, 1, 4) == "src-" then
+	if string.sub(ev.row, 1, 4) == "src-" or string.sub(ev.row, 1, 4) == "src:" or string.sub(ev.row, 1, 4) == "ask:" then
 		return if sources.act(ev.row, ev.act) then true else nil
 	end
 	if ev.act == "pin" then

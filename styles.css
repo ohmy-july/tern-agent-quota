@@ -155,11 +155,24 @@
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-head'] .wgc-k,
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] .wgc-k,
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-note'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] .wgc-k,
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] .wgc-k {
 	flex: 1 1 auto;
 	width: auto;
 	max-width: none;
 	min-width: 0;
+}
+
+/* "Subscriptions" / "API credit" inside the list. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] {
+	min-height: 0;
+	padding-top: 6px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] .wgc-k {
+	color: var(--t3);
+	font-size: 0.85em;
+	font-weight: 600;
 }
 
 /* What Connect will do, wrapped under its source, before Confirm / Cancel. */
