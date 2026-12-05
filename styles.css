@@ -149,6 +149,52 @@
 	top: 3px;
 }
 
+/* Sources list (connect / disconnect). Its rows carry `src*` tone words, never `pick`, so the whole-row button
+   rules above stay off them; the buttons keep Tern's own look, text included. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-head'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-note'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] .wgc-k {
+	flex: 1 1 auto;
+	width: auto;
+	max-width: none;
+	min-width: 0;
+}
+
+/* What Connect will do, wrapped under its source, before Confirm / Cancel. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] {
+	align-items: center;
+	padding-top: 2px;
+	padding-bottom: 6px;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] .wgc-k {
+	white-space: normal;
+	color: var(--t2);
+	font-size: 0.92em;
+	line-height: 1.35;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-ask'] .wgc-plugin-v {
+	display: none;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] {
+	margin-top: 6px;
+	padding-top: 6px;
+	box-shadow: 0 -1px 0 var(--l2);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-sum'] .wgc-k,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-note'] .wgc-k {
+	color: var(--t3);
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'][data-tone~='ok'] .wgc-plugin-v {
+	color: var(--ok);
+}
+
 /* Section titles, split by hairlines. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'] .wgc-k {
 	font-weight: 600;

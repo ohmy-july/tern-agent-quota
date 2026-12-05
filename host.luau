@@ -14,11 +14,48 @@ local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 
 -- Shell files scanned for `[export ]NAME=value` lines when a key is not in Tern's own environment.
 local PROFILE_RELS = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" }
--- Optional user config, first found wins: the plugin's data dir (survives reinstalls), then the plugin dir.
+-- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
+-- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
 local CONFIG_NAME = "config.json"
--- Sources `disable`d in config.json, lower-case ids (plus "gh_keychain"/"claude_keychain" when the config is
--- broken); defined with the config reader below and checked again right before agy, Codex or a Keychain runs.
-local disabled_sources: (paths: { string }?) -> { [string]: boolean }
+-- Subscription sources (and the login-shell capture, id `shell`) are opt-in: `gate.enabled(id)` (defined with the
+-- config reader below) is checked right before every credential read, Keychain or process run and request of a
+-- source. `on`, `broken`, `off`, `found` and `keyed` cache the last detection pass for rendering (no file access
+-- while rendering). `pending`: the one source whose Connect waits for Confirm (in memory only, so a reload drops
+-- it). `managing`: the hover card shows the Sources list.
+type Gate = {
+	ids: { [string]: boolean },
+	paths: { string },
+	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }),
+	clicks: () -> ({ [string]: boolean }, { [string]: boolean }),
+	enabled: (id: string) -> boolean,
+	on: { [string]: boolean },
+	broken: boolean,
+	off: { [string]: boolean },
+	found: { [string]: boolean },
+	keyed: { [string]: boolean },
+	pending: { id: string, until_ms: number }?,
+	managing: boolean,
+}
+local gate: Gate = {
+	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
+	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME },
+	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
+		return {}, true, {}
+	end,
+	clicks = function(): ({ [string]: boolean }, { [string]: boolean })
+		return {}, {}
+	end,
+	enabled = function(_id: string): boolean
+		return false
+	end,
+	on = {},
+	broken = false,
+	off = {},
+	found = {},
+	keyed = {},
+	pending = nil,
+	managing = false,
+}
 
 local CLAUDE_POLL_MS = 300 * 1000
 local CLAUDE_BACKOFF_MAX_MS = 900 * 1000
@@ -440,7 +477,7 @@ local CLAUDE_KV_KEY = "claude_last"
 local CLAUDE_RESTORE_MAX_MS = 30 * 60 * 1000
 
 local function restore_claude()
-	if disabled_sources().claude then
+	if not gate.enabled("claude") then
 		return
 	end
 	local ok, raw = pcall(tern.kv.get, CLAUDE_KV_KEY)
@@ -454,6 +491,9 @@ local function restore_claude()
 end
 
 local function fetch_claude_usage(token: string)
+	if not gate.enabled("claude") then
+		return
+	end
 	claude_in_flight = true
 	tern.fetch(CLAUDE_USAGE_URL, {
 		headers = {
@@ -540,6 +580,10 @@ local function poll_claude()
 	if unloaded or claude_in_flight or not detected.claude then
 		return
 	end
+	-- Before any credential is read: a source taken out of `enable` stops here; detection then drops it.
+	if not gate.enabled("claude") then
+		return
+	end
 	local home = home_dir()
 	if not home then
 		fail_claude("no_home", "HOME not set; login expired")
@@ -559,12 +603,7 @@ local function poll_claude()
 		file_err_msg = file_err_msg .. " (" .. tostring(read_err) .. ")"
 	end
 
-	local gate = disabled_sources()
-	if gate.claude then
-		-- Keep the timer: the next detection may be minutes away if `disable` is removed before it.
-		schedule_claude()
-		return
-	elseif gate.claude_keychain then
+	if tern.runtime.os ~= "macos" then
 		fail_claude(file_err_key, file_err_msg)
 		return
 	end
@@ -749,8 +788,8 @@ local function poll_agy()
 	if unloaded or agy_in_flight or not detected.agy then
 		return
 	end
-	-- Checked on every run, so a `disable` added while the timer runs stops agy at once.
-	if disabled_sources().agy then
+	-- Checked on every run, so agy stops at once when it leaves `enable` (or enters `disable`).
+	if not gate.enabled("agy") then
 		return
 	end
 	agy_in_flight = true
@@ -934,16 +973,22 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	if RESERVED_IDS[id] then
 		return nil, "provider id '" .. id .. "' is reserved"
 	end
+	-- The authority (between `://` and the first `/`, `?` or `#`) may not carry userinfo: `http://localhost:1@evil/`
+	-- would otherwise pass as localhost. Plain http only to this machine: exactly localhost or 127.0.0.1, any port.
 	local url = e.url
+	local scheme, authority = nil, nil
+	if type(url) == "string" then
+		scheme, authority = string.match(url, "^(https?)://([^/?#]*)")
+	end
+	local host = if authority then string.gsub(authority, ":%d+$", "") else nil
 	if
 		type(url) ~= "string"
-		or not (
-			string.match(url, "^https://[^/]")
-			or string.match(url, "^http://localhost[:/]")
-			or string.match(url, "^http://127%.0%.0%.1[:/]")
-		)
+		or not authority
+		or authority == ""
+		or string.find(authority, "[@\\%s]")
+		or (scheme == "http" and host ~= "localhost" and host ~= "127.0.0.1")
 	then
-		return nil, id .. ": url must be https:// (or http://localhost)"
+		return nil, id .. ": url must be https:// (or http://localhost, http://127.0.0.1) without user info"
 	end
 	local env: { string } = {}
 	for _, n in ipairs(string_list(e.env)) do
@@ -996,88 +1041,129 @@ type Config = {
 	key_files: { string },
 	extra_env: { [string]: { string } },
 	providers: { CreditProvider },
-	disable: { string }, -- from disabled_sources: every config file, merged, fail-closed
+	on: { [string]: boolean }, -- subscription sources turned on (gate.scan: every config file, merged, fail-closed)
 	provider_ids: { string }, -- raw `providers[].id`, valid or not
 }
 
--- Every existing config.json (data dir and plugin dir) is read and their `disable` lists are merged. Fail closed:
--- a file that exists but cannot be read or parsed, a `disable` that is not a list of strings, or an unknown id
--- turns off agy, Codex and the GitHub CLI / Claude Keychain reads. The last good list is kept in kv and used
--- while no config file exists at all (with none ever seen, everything stays on).
-disabled_sources = function(paths: { string }?): { [string]: boolean }
-	local known = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true }
-	local list = paths or { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME }
+-- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`. Every existing
+-- config.json (data dir and plugin dir) is read and their lists are merged; `disable` always wins, also over a click.
+-- `shell` (the login-shell capture) works the same way, with `shell_env: true` / `false` in place of enable/disable.
+-- Fail closed: an existing file that cannot be read or parsed as an object, an `enable`/`disable` that is not a list
+-- of strings, an unknown id or a `shell_env` that is not a boolean leaves every source (and the shell) off, whatever
+-- was clicked. kv `connected`/`disconnected` are written only by the Confirm and Disconnect handlers; no other kv key
+-- (older versions' included) can turn anything on. Returns (on, broken, off in config).
+gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
+	-- One file as a JSON object, or nil. A top level that is not an object (`[]` decodes to an empty table too,
+	-- so the text is checked) does not count.
+	local function read_object(path: string): any?
+		local text = read_file_safe(path)
+		if not text then
+			return nil
+		end
+		if string.sub(text, 1, 3) == "\239\187\191" then
+			text = string.sub(text, 4)
+		end
+		if not string.match(text, "^%s*{") then
+			return nil
+		end
+		local raw = decode_json_safe(text)
+		return if type(raw) == "table" then raw else nil
+	end
+	local on: { [string]: boolean } = {}
 	local off: { [string]: boolean } = {}
-	local found, bad = false, false
-	for _, path in ipairs(list) do
+	local bad = false
+	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
-			found = true
-			local text = read_file_safe(path)
-			local raw = if text then decode_json_safe(text) else nil
-			if type(raw) ~= "table" or #raw > 0 then
+			local raw = read_object(path)
+			if raw == nil then
 				bad = true
 				config_warn(path .. " could not be read as a JSON object")
-			elseif raw.disable ~= nil then
-				local d = raw.disable
-				local n = 0
-				if type(d) == "table" then
-					for _ in pairs(d) do
-						n += 1
-					end
-				end
-				if type(d) ~= "table" or n ~= #d then
-					bad = true
-					config_warn(path .. ": disable must be a list of source ids")
-				else
-					for _, v in ipairs(d) do
-						local id = if type(v) == "string" then string.lower(trim(v)) else nil
-						if id and known[id] then
-							off[id] = true
-						else
+			else
+				for _, field in ipairs({ "enable", "disable" }) do
+					local list = raw[field]
+					if list ~= nil then
+						local n = 0
+						if type(list) == "table" then
+							for _ in pairs(list) do
+								n += 1
+							end
+						end
+						if type(list) ~= "table" or n ~= #list then
 							bad = true
-							config_warn(path .. ": unknown disable entry " .. (if type(v) == "string" then "'" .. v .. "'" else type(v)))
+							config_warn(path .. ": " .. field .. " must be a list of source ids")
+						else
+							for _, v in ipairs(list) do
+								local id = if type(v) == "string" then string.lower(trim(v)) else nil
+								if id and gate.ids[id] then
+									if field == "enable" then
+										on[id] = true
+									else
+										off[id] = true
+									end
+								else
+									bad = true
+									config_warn(path .. ": unknown " .. field .. " entry " .. (if type(v) == "string" then "'" .. v .. "'" else type(v)))
+								end
+							end
 						end
 					end
+				end
+				if raw.shell_env == true then
+					on.shell = true
+				elseif raw.shell_env == false then
+					off.shell = true
+				elseif raw.shell_env ~= nil then
+					bad = true
+					config_warn(path .. ": shell_env must be true or false")
 				end
 			end
 		end
 	end
-	local ok_kv, last = pcall(tern.kv.get, "disable_last")
-	local last_ids = if ok_kv and type(last) == "string" then last else nil
 	if bad then
-		for id in string.gmatch(last_ids or "", "[^,]+") do
-			off[id] = true
-		end
-		off.agy, off.codex, off.gh_keychain, off.claude_keychain = true, true, true, true
-		config_warn("config.json has a problem: agy, Codex and the GitHub CLI / Claude Keychain reads are off until it is fixed")
-		return off
+		config_warn("config.json has a problem: every subscription source and the login-shell capture are off until it is fixed")
+		return {}, true, {}
 	end
-	if found then
-		local ids: { string } = {}
-		for id in pairs(off) do
-			table.insert(ids, id)
-		end
-		table.sort(ids)
-		local joined = table.concat(ids, ",")
-		if joined ~= last_ids then
-			pcall(tern.kv.set, "disable_last", joined)
-		end
-	else
-		for id in string.gmatch(last_ids or "", "[^,]+") do
-			off[id] = true
-		end
+	local connected, disconnected = gate.clicks()
+	for id in pairs(connected) do
+		on[id] = true
 	end
-	return off
+	for id in pairs(disconnected) do
+		on[id] = nil
+	end
+	for id in pairs(off) do
+		on[id] = nil
+	end
+	return on, false, off
+end
+
+gate.enabled = function(id: string): boolean
+	local on = gate.scan()
+	return on[string.lower(id)] == true
+end
+
+-- kv `connected` and `disconnected`: { [id] = true }, written only by the Confirm and Disconnect handlers.
+gate.clicks = function(): ({ [string]: boolean }, { [string]: boolean })
+	local out: { { [string]: boolean } } = {}
+	for i, key in ipairs({ "connected", "disconnected" }) do
+		local set: { [string]: boolean } = {}
+		local ok_kv, raw = pcall(tern.kv.get, key)
+		if ok_kv and type(raw) == "table" then
+			for id, flag in pairs(raw) do
+				if type(id) == "string" and (gate.ids[id] or id == "shell") and flag == true then
+					set[id] = true
+				end
+			end
+		end
+		out[i] = set
+	end
+	return out[1], out[2]
 end
 
 local function load_config(): Config
-	local off_ids: { string } = {}
-	for id in pairs(disabled_sources()) do
-		table.insert(off_ids, id)
-	end
-	local cfg: Config = { shell_env = true, key_command = {}, key_files = {}, extra_env = {}, providers = {}, disable = off_ids, provider_ids = {} }
-	local paths = { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME }
-	for _, path in ipairs(paths) do
+	local on = gate.scan()
+	-- The login-shell capture is a source of its own (`shell`): `shell_env: true` or a confirmed click turns it on.
+	local cfg: Config = { shell_env = on.shell == true, key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, provider_ids = {} }
+	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
 			local text, read_err = read_file_safe(path)
 			if not text then
@@ -1090,7 +1176,6 @@ local function load_config(): Config
 				return cfg
 			end
 			cfg.key_files = string_list(raw.key_files)
-			cfg.shell_env = raw.shell_env ~= false
 			if type(raw.key_command) == "table" then
 				for id, argv in pairs(raw.key_command) do
 					local list = string_list(argv)
@@ -1248,7 +1333,7 @@ local function capture_shell_env(wanted: { [string]: boolean })
 	end
 	table.sort(names)
 	local signature = table.concat(names, " ")
-	if tern.runtime.os == "windows" or not key_run_due(shell_run, signature) then
+	if tern.runtime.os == "windows" or not key_run_due(shell_run, signature) or not gate.enabled("shell") then
 		return
 	end
 	local shell = tern.getenv("SHELL")
@@ -1269,7 +1354,10 @@ local function capture_shell_env(wanted: { [string]: boolean })
 				found[name] = value
 			end
 		end
-		shell_values = found
+		-- Dropped if the capture was disconnected while it ran.
+		if gate.enabled("shell") then
+			shell_values = found
+		end
 		return true
 	end)
 end
@@ -1484,16 +1572,20 @@ local SUB_BACKOFF_MAX_MS = 900 * 1000
 -- A login without the subscription is asked again only this often (and on Refresh).
 local SUB_NONE_POLL_MS = 1800 * 1000
 
--- `off`: sources turned off by config (`disable`, or a custom balance provider with the same id), set each
--- detection pass. `seen`: sources that have answered with numbers on this machine (kv, survives reloads).
-local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, gh_none_key: string, gh_kc_failed_key: string, seen_key: string } = {
+-- `off`: sources not turned on (not in `enable`, in `disable`, or taken by a custom balance provider with the same
+-- id), set each detection pass. `seen`: sources that have answered with numbers on this machine (kv, survives
+-- reloads). `gh_block`: why `gh auth token` gave nothing, in memory until Refresh, so it is not asked again.
+local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, gh_none_key: string, seen_key: string, gh_block: string? } = {
 	off = {},
 	seen = {},
 	gh_none_key = "copilot_gh_none",
-	gh_kc_failed_key = "copilot_gh_keychain_failed",
 	seen_key = "sub_seen",
+	gh_block = nil,
 }
 do
+	-- Keys of earlier versions: a remembered `disable` list and a failed gh Keychain read. Never read again.
+	pcall(tern.kv.set, "disable_last", nil)
+	pcall(tern.kv.set, "copilot_gh_keychain_failed", nil)
 	local ok, v = pcall(tern.kv.get, subs_cfg.seen_key)
 	if ok and type(v) == "table" then
 		for id, flag in pairs(v) do
@@ -1618,7 +1710,11 @@ local function http_outcome(res: FetchResult): (SubOutcome?, any)
 	return nil, body
 end
 
-local function sub_fetch(url: string, opts: { [string]: any }, done: (SubOutcome) -> (), parse: (any) -> SubOutcome)
+local function sub_fetch(id: string, url: string, opts: { [string]: any }, done: (SubOutcome) -> (), parse: (any) -> SubOutcome)
+	if not gate.enabled(id) then
+		done({ kind = "none" })
+		return
+	end
 	opts.timeout_ms = FETCH_TIMEOUT_MS
 	local ok = pcall(tern.fetch, url, opts, function(res: FetchResult)
 		local out, body = http_outcome(res)
@@ -1741,7 +1837,7 @@ end
 -- Codex answers only while its stdin stays open, so it is spawned, asked, and stopped once the answer (id 2)
 -- is in. The plugin never reads ~/.codex/auth.json; app-server uses the CLI's own login.
 local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
-	if disabled_sources().codex then
+	if not gate.enabled("codex") then
 		done({ kind = "none" })
 		return
 	end
@@ -1949,6 +2045,9 @@ end
 
 -- The Copilot editor plugins' token (apps.json, then hosts.json), if any.
 local function copilot_editor_file_token(): string?
+	if not gate.enabled("copilot") then
+		return nil
+	end
 	local paths = copilot_paths()
 	for i = 1, 2 do
 		local text = if paths[i] then read_file_safe(paths[i]) else nil
@@ -1976,11 +2075,15 @@ local function gh_signature(text: string, user: string?): string
 	return string.format("%s:%d:%d", user or "", n, sum)
 end
 
--- The GitHub CLI's token: hosts.yml, else gh's Keychain item (`-w` prints it to the pipe only).
--- `done(token, signature)`; no token when the remembered "no Copilot" signature still matches.
-local GH_KEYCHAIN_NOT_FOUND = 44 -- `security`: errSecItemNotFound
-
-local function copilot_gh_token(done: (string?, string?, boolean?) -> ())
+-- The GitHub CLI's token: hosts.yml, else what `gh auth token` prints (newer gh keeps it in the system keyring;
+-- gh reads it there itself, so the plugin never touches gh's Keychain item). The output goes to the pipe only: never
+-- logged, shown or stored. `done(token, signature, failed)`; no token when the remembered "no Copilot" signature
+-- still matches. gh missing, not signed in, timed out or failing: no token, and gh is not asked again until Refresh.
+local function copilot_gh_token(done: (string?, string?, string?) -> ())
+	if not gate.enabled("copilot") then
+		done(nil, nil)
+		return
+	end
 	local path = copilot_paths()[3]
 	local yml = if path then read_file_safe(path) else nil
 	if not yml then
@@ -1998,41 +2101,49 @@ local function copilot_gh_token(done: (string?, string?, boolean?) -> ())
 		done(tok, sig)
 		return
 	end
-	if not user or tern.runtime.os ~= "macos" or disabled_sources().gh_keychain then
+	if not user then
 		done(nil, nil)
 		return
 	end
-	-- A Keychain read that was refused, timed out or hit a locked keychain is not retried until Refresh.
-	local ok_blk, blocked = pcall(tern.kv.get, subs_cfg.gh_kc_failed_key)
-	if ok_blk and blocked == true then
-		done(nil, nil, true)
+	if subs_cfg.gh_block then
+		-- "not signed in" is no fallback at all; anything else is a failure that keeps the numbers.
+		done(nil, nil, if subs_cfg.gh_block == "not signed in" then nil else subs_cfg.gh_block)
 		return
 	end
-	local argv = { "security", "find-generic-password", "-s", "gh:github.com", "-a", user, "-w" }
+	local bin = find_bin("gh")
+	if not bin then
+		subs_cfg.gh_block = "not signed in"
+		done(nil, nil)
+		return
+	end
+	local argv = { bin, "auth", "token", "--hostname", "github.com" }
 	local ok = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
-		if res.status == GH_KEYCHAIN_NOT_FOUND then
+		local raw = if res.status == 0 and not res.timed_out then trim(res.stdout) else ""
+		if raw ~= "" and not string.find(raw, "%s") then
+			done(raw, sig)
+			return
+		end
+		-- gh's own wording is matched, never shown or logged.
+		local err = string.lower(res.stderr or "")
+		if res.timed_out then
+			subs_cfg.gh_block = "gh auth token timed out"
+		elseif string.find(err, "no oauth token", 1, true) or string.find(err, "not logged in", 1, true) then
+			subs_cfg.gh_block = "not signed in"
 			done(nil, nil)
 			return
-		elseif res.status ~= 0 or res.timed_out then
-			pcall(tern.kv.set, subs_cfg.gh_kc_failed_key, true)
-			done(nil, nil, true)
-			return
+		else
+			subs_cfg.gh_block = "gh auth token failed (status " .. tostring(res.status) .. ")"
 		end
-		local raw = trim(res.stdout)
-		local enc = string.match(raw, "^go%-keyring%-base64:(.+)$")
-		if enc then
-			local ok_dec, dec = pcall(tern.base64.decode, trim(enc))
-			raw = if ok_dec and type(dec) == "string" then trim(dec) else ""
-		end
-		done(if raw ~= "" then raw else nil, sig)
+		done(nil, nil, subs_cfg.gh_block)
 	end)
 	if not ok then
-		done(nil, nil)
+		subs_cfg.gh_block = "gh could not be started"
+		done(nil, nil, subs_cfg.gh_block)
 	end
 end
 
 local function ask_copilot(tok: string, done: (SubOutcome) -> ())
-	sub_fetch(COPILOT_USAGE_URL, {
+	sub_fetch("copilot", COPILOT_USAGE_URL, {
 		headers = {
 			["Authorization"] = "token " .. tok,
 			["Accept"] = "application/json",
@@ -2053,6 +2164,10 @@ end
 
 -- The editor plugin's token first; when it is missing or rejected (401), the GitHub CLI's.
 local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
+	if not gate.enabled("copilot") then
+		done({ kind = "none" })
+		return
+	end
 	local function with_gh(fallback: SubOutcome)
 		copilot_gh_token(function(tok, sig, failed)
 			if failed and fallback.kind == "expired" then
@@ -2060,8 +2175,8 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 				done(fallback)
 				return
 			elseif failed then
-				-- Not "no Copilot": keep the numbers (an error), no Keychain retry until Refresh.
-				done({ kind = "error", err = "GitHub CLI Keychain item could not be read" })
+				-- Not "no Copilot": keep the numbers (an error), gh is not asked again until Refresh.
+				done({ kind = "error", err = "GitHub CLI: " .. failed })
 				return
 			elseif not tok then
 				done(fallback)
@@ -2144,6 +2259,10 @@ local function parse_gemini(body: any): SubOutcome
 end
 
 local function fetch_gemini(_key: string?, done: (SubOutcome) -> ())
+	if not gate.enabled("gemini") then
+		done({ kind = "none" })
+		return
+	end
 	local path = gemini_creds_path()
 	local text = if path then read_file_safe(path) else nil
 	local creds = if text then decode_json_safe(text) else nil
@@ -2163,7 +2282,7 @@ local function fetch_gemini(_key: string?, done: (SubOutcome) -> ())
 	end
 	local headers = { ["Authorization"] = "Bearer " .. creds.access_token, ["Content-Type"] = "application/json" }
 	local function quota(project: string?)
-		sub_fetch(GEMINI_QUOTA_URL, {
+		sub_fetch("gemini", GEMINI_QUOTA_URL, {
 			method = "POST",
 			headers = headers,
 			body = if project then tern.json.encode({ project = project }) else "{}",
@@ -2306,7 +2425,7 @@ local function fetch_kimi(key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	sub_fetch("https://api.kimi.com/coding/v1/usages", {
+	sub_fetch("kimi", "https://api.kimi.com/coding/v1/usages", {
 		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
 	}, done, parse_kimi)
 end
@@ -2378,7 +2497,7 @@ local function fetch_zai(key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	sub_fetch("https://api.z.ai/api/monitor/usage/quota/limit", {
+	sub_fetch("zai", "https://api.z.ai/api/monitor/usage/quota/limit", {
 		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
 	}, done, parse_zai)
 end
@@ -2437,7 +2556,7 @@ local function fetch_minimax(key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	sub_fetch("https://api.minimax.io/v1/token_plan/remains", {
+	sub_fetch("minimax", "https://api.minimax.io/v1/token_plan/remains", {
 		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
 	}, done, parse_minimax)
 end
@@ -2632,6 +2751,10 @@ poll_sub = function(id: string)
 	if unloaded or not p or not st or st.in_flight then
 		return
 	end
+	-- Detection drops a source that left `enable`; until then it is not asked.
+	if not gate.enabled(id) then
+		return
+	end
 	st.in_flight = true
 	local answered = false
 	local ok = pcall(p.fetch, st.key, function(out: SubOutcome)
@@ -2645,6 +2768,8 @@ poll_sub = function(id: string)
 		end
 		apply_sub_outcome(p, st, out)
 		schedule_sub(id, st)
+		-- The Sources list and the connected-but-empty rows show every outcome, also one that keeps a source hidden.
+		refresh_ui()
 	end)
 	if not ok and not answered then
 		answered = true
@@ -2687,9 +2812,9 @@ local function detect_subs(): boolean
 	local changed = false
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
-			-- A source turned off is not even looked for.
+			-- A source that is off is not even looked for.
 			local ok, found = true, false
-			if not subs_cfg.off[p.id] then
+			if gate.on[p.id] and not subs_cfg.off[p.id] then
 				ok, found = pcall(p.detect)
 			end
 			if set_sub_present(p, ok and found == true, nil) then
@@ -2732,11 +2857,14 @@ local function detect_credit_providers(): boolean
 	end
 	credit_providers = list
 	credit_by_id = by_id
-	-- Subscription sources turned off: `disable`, or a custom balance provider that took the id (it keeps the id,
-	-- its key_command/extra_env/kv key; the built-in subscription is off so none of them reach that vendor).
+	-- Subscription sources that are off: not turned on in config.json, or taken by a custom balance provider (it keeps
+	-- the id, its key_command/extra_env/kv key; the built-in subscription is off so none of them reach that vendor).
+	-- An API-key subscription that is off is not looked for: its names, kv key and key_command are left alone.
 	local off: { [string]: boolean } = {}
-	for _, id in ipairs(cfg.disable) do
-		off[id] = true
+	for id in pairs(gate.ids) do
+		if not cfg.on[id] then
+			off[id] = true
+		end
 	end
 	-- Raw ids, so an entry that fails validation still turns the built-in source off.
 	for _, raw_id in ipairs(cfg.provider_ids) do
@@ -2748,22 +2876,29 @@ local function detect_credit_providers(): boolean
 		end
 	end
 	subs_cfg.off = off
-	-- Subscriptions that authenticate with an API key share the same key search.
+	-- Subscriptions that authenticate with an API key share the same key search. One that is off is only checked for
+	-- whether a key is there (the Sources list says "API key found"): in the files and environment read for the credit
+	-- keys anyway, never with its key_command or the login shell, and nothing of it is kept.
 	local sub_keys: { { sub: SubProvider, env: { string } } } = {}
 	local sub_dropped = false
+	local shell_wanted = table.clone(wanted)
 	for _, sp in ipairs(SUB_PROVIDERS) do
 		local names = sp.env
-		if names and off[sp.id] then
-			sub_dropped = set_sub_present(sp, false, nil) or sub_dropped
-		elseif names then
+		if names then
 			local env = table.clone(cfg.extra_env[sp.id] or {})
 			for _, n in ipairs(names) do
 				table.insert(env, n)
 			end
-			table.insert(sub_keys, { sub = sp, env = env })
 			for _, n in ipairs(env) do
 				wanted[n] = true
+				if not off[sp.id] then
+					shell_wanted[n] = true
+				end
 			end
+			if off[sp.id] then
+				sub_dropped = set_sub_present(sp, false, nil) or sub_dropped
+			end
+			table.insert(sub_keys, { sub = sp, env = env })
 		end
 	end
 
@@ -2836,18 +2971,35 @@ local function detect_credit_providers(): boolean
 	if sub_dropped then
 		changed = true
 	end
+	local keyed: { [string]: boolean } = {}
 	for _, sk in ipairs(sub_keys) do
-		local argv = cfg.key_command[sk.sub.id]
-		if argv then
-			run_key_command(sk.sub.id, argv)
-		end
-		local key = sub_key(sk.sub.id, sk.env)
-		if set_sub_present(sk.sub, key ~= nil, key) then
-			changed = true
+		local id = sk.sub.id
+		if off[id] then
+			for _, name in ipairs(sk.env) do
+				local v = tern.getenv(name)
+				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) then
+					keyed[id] = true
+				end
+			end
+			local ok_kv, kv_val = pcall(tern.kv.get, id .. "_api_key")
+			if ok_kv and type(kv_val) == "string" and kv_val ~= "" then
+				keyed[id] = true
+			end
+		else
+			local argv = cfg.key_command[id]
+			if argv then
+				run_key_command(id, argv)
+			end
+			local key = sub_key(id, sk.env)
+			keyed[id] = key ~= nil
+			if set_sub_present(sk.sub, key ~= nil, key) then
+				changed = true
+			end
 		end
 	end
+	gate.keyed = keyed
 	if unresolved and cfg.shell_env then
-		capture_shell_env(wanted)
+		capture_shell_env(shell_wanted)
 	end
 	for id in pairs(credit_state) do
 		if not by_id[id] and drop_credit(id) then
@@ -3284,13 +3436,16 @@ local function shown_sub(): string?
 	if pinned and sub_available(pinned) then
 		return pinned
 	end
-	if detected.claude then
+	-- Picked by itself only once it has shown numbers here.
+	local c = latest.claude
+	if detected.claude and c and (c.ok or subs_cfg.seen.claude) then
 		return "claude"
-	elseif detected.agy then
+	elseif detected.agy and latest.agy then
 		return "agy"
 	end
 	for _, p in ipairs(SUB_PROVIDERS) do
-		if sub_visible(p.id) then
+		local st = sub_state[p.id]
+		if sub_visible(p.id) and st and st.sample and (st.sample.ok or subs_cfg.seen[p.id]) then
 			return p.id
 		end
 	end
@@ -3379,10 +3534,247 @@ local function fit_sections(sections: { CardSection }, other_rows: number, shown
 	end
 end
 
-local function render_agents(): WidgetView?
-	if not any_detected() then
-		return { text = "No agents", icon = "gauge", tone = "muted" }
+-- === Sources: connecting and disconnecting subscription sources ===
+-- Before a source is connected only stat checks run (gate.found) and, for API-key sources, whether a key is there
+-- (gate.keyed). Connect asks to Confirm with a line saying what the source reads, runs and sends; only Confirm
+-- (while that Connect is pending, at most 60 s) writes kv `connected`. Disconnect writes kv `disconnected` and
+-- forgets the source's numbers, history, pin and "seen" mark.
+type SourceInfo = { id: string, name: string, logo: string?, does: string }
+local sources: {
+	list: { SourceInfo },
+	by_id: { [string]: SourceInfo },
+	PENDING_MS: number,
+	count: () -> number,
+	status: (id: string) -> (string, string?),
+	rows: (connected: number) -> { WidgetCardRow },
+	summary: (connected: number) -> WidgetCardRow,
+	missing: () -> { WidgetCardRow },
+	act: (row: string, act: string) -> boolean,
+	block: (connected: number) -> Node,
+} = {
+	list = {
+		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the macOS Keychain) and sends its token to api.anthropic.com every 5 min." },
+		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints. The plugin sends nothing itself." },
+		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex." },
+		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Reads the Copilot editor login or `gh auth token` and sends it to api.github.com as VS Code Copilot Chat every 5 min." },
+		{ id = "gemini", name = "Gemini", logo = "gemini", does = "Reads ~/.gemini/oauth_creds.json and sends its token to cloudcode-pa.googleapis.com as Gemini CLI every 5 min." },
+		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
+		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
+		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
+		{ id = "shell", name = "Login shell", logo = nil, does = "Runs your login shell ($SHELL -l -i) after load and on Refresh to find API keys your startup files compute; keeps only those keys." },
+	},
+	by_id = {},
+	PENDING_MS = 60 * 1000,
+	count = function(): number
+		return 0
+	end,
+	status = function(_id: string): (string, string?)
+		return "", nil
+	end,
+	rows = function(_n: number): { WidgetCardRow }
+		return {}
+	end,
+	summary = function(_n: number): WidgetCardRow
+		return { text = " " }
+	end,
+	missing = function(): { WidgetCardRow }
+		return {}
+	end,
+	act = function(_row: string, _act: string): boolean
+		return false
+	end,
+	block = function(_n: number): Node
+		return tern.ui.node("col", {}, {})
+	end,
+}
+do
+	for _, info in ipairs(sources.list) do
+		sources.by_id[info.id] = info
 	end
+
+	-- Connected subscription sources (the login shell is not counted).
+	sources.count = function(): number
+		local n = 0
+		for id in pairs(gate.on) do
+			if gate.ids[id] then
+				n += 1
+			end
+		end
+		return n
+	end
+
+	-- A connected source's state, worded for the Sources list and the card: (text, tone).
+	local function connected_status(id: string): (string, string?)
+		if id == "shell" then
+			return "Connected", "ok"
+		elseif id == "claude" then
+			local c = latest.claude
+			if c and c.ok then
+				return "Connected", "ok"
+			elseif c then
+				return if c.expired then "Login expired" else "Unavailable", "warn"
+			elseif last_claude_err then
+				return "Error: " .. tostring(last_claude_msg), "warn"
+			end
+			return if detected.claude then "Checking…" else "No Claude Code login found", if detected.claude then "muted" else "warn"
+		elseif id == "agy" then
+			if not detected.agy then
+				return "agy not found", "warn"
+			elseif latest.agy then
+				return "Connected", "ok"
+			elseif last_agy_err then
+				return "Error: " .. tostring(last_agy_msg), "warn"
+			end
+			return "Checking…", "muted"
+		end
+		local p = sub_by_id[id]
+		local st = sub_state[id]
+		if not st then
+			return if p and p.env then "No API key found" else "No login found", "warn"
+		end
+		local smp = st.sample
+		if smp and smp.ok then
+			if smp.blocked then
+				return "Limit reached", "error"
+			elseif smp.expired then
+				return sub_expired_text(p), "warn"
+			end
+			return "Connected", "ok"
+		elseif st.last_err == "none" then
+			return "No subscription on this login", "warn"
+		elseif smp and smp.expired then
+			return sub_expired_text(p), "warn"
+		elseif st.last_err then
+			return "Error: " .. tostring(st.last_msg), "warn"
+		end
+		return "Checking…", "muted"
+	end
+
+	sources.status = function(id: string): (string, string?)
+		if gate.on[id] then
+			return connected_status(id)
+		elseif gate.off[id] then
+			return "Off in config.json", "muted"
+		elseif gate.found[id] then
+			return "Detected", nil
+		elseif gate.keyed[id] then
+			return "API key found", nil
+		elseif id == "shell" and tern.runtime.os ~= "windows" then
+			return "Available", "muted"
+		end
+		return "", nil
+	end
+
+	local function new_count(): number
+		local _, disconnected = gate.clicks()
+		local n = 0
+		for id in pairs(gate.ids) do
+			if not gate.on[id] and not gate.off[id] and not disconnected[id] and (gate.found[id] or gate.keyed[id]) then
+				n += 1
+			end
+		end
+		return n
+	end
+
+	local function logo_word(info: SourceInfo): string
+		return if info.logo then " logo-" .. info.logo else ""
+	end
+
+	local function pending_for(id: string): boolean
+		local pd = gate.pending
+		return pd ~= nil and pd.id == id and now_epoch_ms() < pd.until_ms
+	end
+
+	-- The list: one row per source that is connected, detected, keyed or off in config.json. A source not detected
+	-- here is left out (README lists what each one needs); with no subscription to list, one line says so.
+	sources.rows = function(connected: number): { WidgetCardRow }
+		local rows: { WidgetCardRow } = {}
+		table.insert(rows, {
+			id = "src-head",
+			label = if connected == 0 then "Connect your subscriptions" else "Sources",
+			text = " ",
+			tone = "head src-head",
+			actions = if connected > 0 then { { id = "done", label = "Done" } } else nil,
+		})
+		if gate.broken then
+			table.insert(rows, { label = "config.json has a problem: every source is off", text = "see Tern's log", tone = "warn src-note" })
+		end
+		local listed = 0
+		for _, info in ipairs(sources.list) do
+			local text, tone = sources.status(info.id)
+			if text ~= "" and not (gate.broken and not gate.on[info.id]) then
+				if gate.ids[info.id] then
+					listed += 1
+				end
+				local button: { id: string, label: string }? = nil
+				if gate.on[info.id] then
+					button = { id = "disconnect", label = "Disconnect" }
+				elseif not gate.off[info.id] and not gate.broken and not pending_for(info.id) then
+					button = { id = "connect", label = "Connect" }
+				end
+				table.insert(rows, {
+					id = "src-" .. info.id,
+					label = info.name,
+					text = text,
+					tone = "src" .. (if tone then " " .. tone else "") .. logo_word(info),
+					actions = if button then { button } else nil,
+				})
+				if pending_for(info.id) then
+					table.insert(rows, {
+						id = "src-" .. info.id .. "-ok",
+						label = info.does,
+						text = " ",
+						tone = "src-ask",
+						actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
+					})
+				end
+			end
+		end
+		if listed == 0 and not gate.broken then
+			table.insert(rows, 2, { label = "No subscription logins detected", text = " ", tone = "muted src-note" })
+		end
+		return rows
+	end
+
+	-- The last row of the usual card.
+	sources.summary = function(connected: number): WidgetCardRow
+		local fresh = new_count()
+		return {
+			id = "src-sum",
+			label = string.format("Sources · %d connected", connected) .. (if fresh > 0 then string.format(" · %d new", fresh) else ""),
+			text = " ",
+			tone = "src-sum",
+			actions = { { id = "manage", label = "Manage" } },
+		}
+	end
+
+	-- Connected sources with no numbers to show yet (checking, no subscription, an expired login, an error): one row
+	-- each, so a source the user turned on never just stays invisible. Not selectable for the bar.
+	sources.missing = function(): { WidgetCardRow }
+		local rows: { WidgetCardRow } = {}
+		for _, info in ipairs(sources.list) do
+			local id = info.id
+			if gate.on[id] and gate.ids[id] then
+				local shown = false
+				if id == "claude" then
+					shown = detected.claude
+				elseif id == "agy" then
+					shown = latest.agy ~= nil
+				else
+					local st = sub_state[id]
+					shown = st ~= nil and not st.hidden and st.sample ~= nil
+				end
+				if not shown then
+					local text, tone = connected_status(id)
+					table.insert(rows, { label = info.name, text = text, tone = "head " .. (tone or "muted") .. logo_word(info) })
+				end
+			end
+		end
+		return rows
+	end
+end
+
+local function render_agents(): WidgetView?
 	local now_ms = now_epoch_ms()
 	local rows: { WidgetCardRow } = {}
 	local sub = shown_sub()
@@ -3435,21 +3827,37 @@ local function render_agents(): WidgetView?
 		end
 	end
 
-	fit_sections(sections, #credit_rows_all, sub, now_ms)
-	for _, sec in ipairs(sections) do
-		pickable_section(sec.rows, "pin-sub-" .. sec.id, sec.name, sub == sec.id)
-		for _, r in ipairs(sec.rows) do
+	-- With no subscription connected the card is the Sources list (first run); otherwise the usual sections, the
+	-- connected sources still without numbers, the credit rows and one "Sources · N connected [Manage]" row.
+	local connected = sources.count()
+	if gate.managing or connected == 0 then
+		rows = sources.rows(connected)
+		if connected == 0 then
+			for _, r in ipairs(credit_rows_all) do
+				table.insert(rows, r)
+			end
+		end
+	else
+		local waiting = sources.missing()
+		fit_sections(sections, #credit_rows_all + #waiting + 1, sub, now_ms)
+		for _, sec in ipairs(sections) do
+			pickable_section(sec.rows, "pin-sub-" .. sec.id, sec.name, sub == sec.id)
+			for _, r in ipairs(sec.rows) do
+				table.insert(rows, r)
+			end
+		end
+		for _, r in ipairs(waiting) do
 			table.insert(rows, r)
 		end
-	end
-	for _, r in ipairs(credit_rows_all) do
-		table.insert(rows, r)
-	end
-
-	if #rows == 0 then
-		return nil
+		for _, r in ipairs(credit_rows_all) do
+			table.insert(rows, r)
+		end
+		table.insert(rows, sources.summary(connected))
 	end
 	add_tools(rows)
+	if not any_detected() then
+		return { text = "No agents", icon = "gauge", tone = "muted", card = rows }
+	end
 
 	local parts: { string } = {}
 	local windows: { Window } = {}
@@ -3645,7 +4053,7 @@ local function refresh_now()
 		expire_key_runs()
 		-- Refresh asks Copilot again with the GitHub CLI's token even after a "no Copilot" answer.
 		pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
-		pcall(tern.kv.set, subs_cfg.gh_kc_failed_key, nil)
+		subs_cfg.gh_block = nil
 		detect_once()
 		if claude_delay_ms <= CLAUDE_POLL_MS then
 			poll_claude()
@@ -3665,6 +4073,107 @@ local function refresh_now()
 		end
 	end
 	refresh_ui()
+end
+
+-- The Sources buttons (hover card and block). Rows: `src-head` (Done), `src-sum` (Manage), `src-<id>` (Connect,
+-- Disconnect), `src-<id>-ok` (Confirm, Cancel). Returns true when it took the click.
+sources.act = function(row: string, act: string): boolean
+	local function save_clicks(id: string, connect: boolean)
+		local connected, disconnected = gate.clicks()
+		connected[id] = if connect then true else nil
+		disconnected[id] = if connect then nil else true
+		pcall(tern.kv.set, "connected", connected)
+		pcall(tern.kv.set, "disconnected", disconnected)
+	end
+	-- Disconnect: what the source left behind goes, and work still in flight is stopped or its answer dropped
+	-- (callbacks check that the source is still detected; detection then drops its state and timers).
+	local function forget_source(id: string)
+		if read_pin(PIN_SUB_KEY) == id then
+			pcall(tern.kv.set, PIN_SUB_KEY, nil)
+		end
+		if subs_cfg.seen[id] then
+			subs_cfg.seen[id] = nil
+			pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
+		end
+		if history[id] then
+			history[id] = nil
+			pcall(function()
+				tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
+			end)
+		end
+		command_values[id] = nil
+		command_runs[id] = nil
+		if id == "claude" then
+			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+			latest.claude = nil
+		elseif id == "codex" and codex_proc.child then
+			stop_child(codex_proc.child)
+			codex_proc.child = nil
+		elseif id == "copilot" then
+			pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
+			subs_cfg.gh_block = nil
+		elseif id == "shell" then
+			shell_values = {}
+			shell_run.done = false
+		end
+	end
+	if row == "src-sum" and act == "manage" then
+		gate.managing = true
+	elseif row == "src-head" and act == "done" then
+		gate.managing = false
+		gate.pending = nil
+	else
+		local id, confirm_row = string.match(row, "^src%-(%a+)(%-?o?k?)$")
+		if not id or not sources.by_id[id] then
+			return false
+		end
+		local pd = gate.pending
+		if act == "connect" and confirm_row == "" then
+			-- Only a source that config.json leaves free; nothing runs yet.
+			if gate.broken or gate.off[id] or gate.on[id] then
+				return true
+			end
+			local until_ms = now_epoch_ms() + sources.PENDING_MS
+			gate.pending = { id = id, until_ms = until_ms }
+			tern.timer(sources.PENDING_MS, function()
+				local cur = gate.pending
+				if not unloaded and cur and cur.id == id and cur.until_ms == until_ms then
+					gate.pending = nil
+					refresh_ui()
+				end
+			end)
+		elseif act == "cancel" and confirm_row == "-ok" then
+			gate.pending = nil
+		elseif act == "confirm" and confirm_row == "-ok" then
+			-- A Confirm counts only for the Connect waiting on this very source.
+			if not (pd and pd.id == id and now_epoch_ms() < pd.until_ms) then
+				return true
+			end
+			gate.pending = nil
+			if gate.broken or gate.off[id] then
+				return true
+			end
+			save_clicks(id, true)
+			-- The list stays open, so the new source's "Checking…" and its outcome show where it was connected.
+			gate.managing = true
+			tern.log.info("agent-quota: " .. id .. " connected")
+			detect_once()
+			if id == "shell" then
+				expire_key_runs()
+				redetect_keys()
+			end
+		elseif act == "disconnect" and confirm_row == "" then
+			gate.pending = nil
+			save_clicks(id, false)
+			tern.log.info("agent-quota: " .. id .. " disconnected")
+			forget_source(id)
+			detect_once()
+		else
+			return false
+		end
+	end
+	refresh_ui()
+	return true
 end
 
 -- === Quota Block ===
@@ -3799,6 +4308,29 @@ local function body_lines(cx: BlockCx): number
 	return math.max(6, cx.rows - HEADER_LINES)
 end
 
+-- The Sources list as a block card: each card row becomes a line with its buttons (`src:<row>:<button>` actions).
+sources.block = function(connected: number): Node
+	local ui = tern.ui
+	local lines: { Node } = {}
+	for i, r in ipairs(sources.rows(connected)) do
+		if i > 1 then
+			local tone = r.tone or ""
+			local spans = { ui.span(r.label or "", if string.find(tone, "src-ask", 1, true) then "muted" else "strong") }
+			if r.text and r.text ~= " " then
+				local level = if string.find(tone, "warn", 1, true) or string.find(tone, "error", 1, true) then "warning" elseif string.find(tone, " ok", 1, true) then "success" else "muted"
+				table.insert(spans, ui.span("  " .. r.text, level))
+			end
+			local kids: { Node } = { ui.node("text", { key = "t", spans = spans }), ui.node("row", { key = "space", grow = 1 }) }
+			for j, a in ipairs(r.actions or {}) do
+				table.insert(kids, ui.button(a.label, { key = "b" .. tostring(j), size = "sm", variant = if a.id == "confirm" or a.id == "connect" then nil else "quiet", actions = { click = "src:" .. tostring(r.id) .. ":" .. a.id } }))
+			end
+			table.insert(lines, ui.node("row", { key = "r" .. tostring(i), gap = "sm", align = "center" }, kids))
+		end
+	end
+	local head = if connected == 0 then "Connect your subscriptions" else "Sources"
+	return source_card("sources", "gauge", head, string.format("%d connected", connected), lines, nil)
+end
+
 local function render_quota_block(cx: BlockCx): BlockView
 	local ui = tern.ui
 	local now_ms = now_epoch_ms()
@@ -3869,6 +4401,15 @@ local function render_quota_block(cx: BlockCx): BlockView
 		}),
 	})
 
+	-- The same Sources list as the hover card's, with the same two steps: first when nothing is connected, else last.
+	local connected = sources.count()
+	local src_card = sources.block(connected)
+	if connected == 0 then
+		table.insert(cards, 1, src_card)
+	else
+		table.insert(cards, src_card)
+	end
+
 	local body: Node
 	if #cards > 0 then
 		body = ui.node("col", { key = "sources", gap = "md" }, cards)
@@ -3877,7 +4418,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 			key = "sources",
 			icon = "gauge",
 			title = "No agents detected",
-			text = "Sign in to a coding agent CLI (Claude Code, Codex, Gemini CLI, GitHub Copilot), or set a provider API key.",
+			text = "Sign in to a coding agent CLI you turned on in config.json (`enable`), or set a provider API key.",
 		})
 	end
 
@@ -3909,6 +4450,11 @@ tern.block.define("quota", {
 	event = function(_state: QuotaBlockState, ev: any, _cx: BlockCx)
 		if ev.ev == "action" and ev.act == "refresh" then
 			refresh_now()
+		elseif ev.ev == "action" and type(ev.act) == "string" and string.sub(ev.act, 1, 4) == "src:" then
+			local row, act = string.match(ev.act, "^src:([%w%-]+):(%a+)$")
+			if row and act then
+				sources.act(row, act)
+			end
 		elseif ev.ev == "select" then
 			toggle_display(ev.item)
 		end
@@ -4029,6 +4575,9 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	if type(ev) ~= "table" or type(ev.row) ~= "string" then
 		return nil
 	end
+	if string.sub(ev.row, 1, 4) == "src-" then
+		return if sources.act(ev.row, ev.act) then true else nil
+	end
 	if ev.act == "pin" then
 		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
 		local api_id = string.match(ev.row, "^pin%-api%-(.+)$")
@@ -4131,14 +4680,15 @@ local function set_detected(name: string, found: boolean)
 	refresh_ui()
 end
 
--- Cheap: a few stat calls and file reads (each shell/key file read once per pass); `security` (no -w, no secret) runs only if the Claude file/binary are absent.
+-- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass). For an enabled Claude,
+-- `security` (no -w, no secret) runs only if its credentials file and binary are both absent.
 detect_once = function()
 	if unloaded then
 		return
 	end
-	-- `"disable": ["agy"]` in config.json (or a broken config): agy is never run.
-	local gate = disabled_sources()
-	set_detected("agy", not gate.agy and find_bin("agy") ~= nil)
+	local on, broken, off = gate.scan()
+	gate.on, gate.broken, gate.off = on, broken, off
+	set_detected("agy", on.agy == true and find_bin("agy") ~= nil)
 	-- Guarded so a surprise in user config can never stop the detection timer.
 	local ok_credit, credit_res = pcall(detect_credit_providers)
 	if not ok_credit then
@@ -4153,35 +4703,55 @@ detect_once = function()
 		refresh_ui()
 	end
 
+	-- What a source that is off leaves behind (numbers restored at load, its graph history) goes too.
+	local pruned = false
+	for id in pairs(history) do
+		if (gate.ids[id] and not on[id]) or (id == "agents" and next(on) == nil) then
+			history[id] = nil
+			pruned = true
+		end
+	end
+	if pruned then
+		pcall(function()
+			tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
+		end)
+		refresh_ui()
+	end
+
 	local home = home_dir()
-	if gate.claude then
-		-- `"disable": ["claude"]`: no file check, no Keychain lookup, no polling, and no numbers kept (also not
-		-- the ones restored at load, nor its graph history).
+	if not on.claude then
+		-- No file check, no Keychain lookup, no polling, and no numbers kept.
 		set_detected("claude", false)
 		latest.claude = nil
 		last_claude_err = nil
 		pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
-		if history.claude then
-			history.claude = nil
-			pcall(function()
-				tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
-			end)
-		end
 	elseif (home and path_exists(home .. CLAUDE_CREDS_REL)) or find_bin("claude") then
 		set_detected("claude", true)
-	elseif gate.claude_keychain then
+	elseif tern.runtime.os ~= "macos" then
 		set_detected("claude", false)
 	else
 		local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE }
 		local ok = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
 			if not unloaded then
-				set_detected("claude", res.status == 0 and not disabled_sources().claude)
+				set_detected("claude", res.status == 0 and gate.enabled("claude"))
 			end
 		end)
 		if not ok then
 			set_detected("claude", false)
 		end
 	end
+
+	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
+	local found: { [string]: boolean } = {}
+	found.claude = ((home and path_exists(home .. CLAUDE_CREDS_REL)) or find_bin("claude")) ~= nil
+	found.agy = find_bin("agy") ~= nil
+	for _, p in ipairs(SUB_PROVIDERS) do
+		if p.detect then
+			local ok_d, hit = pcall(p.detect)
+			found[p.id] = ok_d and hit == true
+		end
+	end
+	gate.found = found
 end
 
 -- One pass now, then every DETECT_MS; a single timer, however often Refresh runs a pass in between.
