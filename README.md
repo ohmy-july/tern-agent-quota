@@ -41,7 +41,7 @@ tern plugin link ./tern-agent-quota
 
 Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**.
 
-You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking (handy for dotfiles):
+You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking:
 
 ```json
 { "enable": ["claude", "codex", "copilot", "openrouter"] }
