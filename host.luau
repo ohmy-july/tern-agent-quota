@@ -172,6 +172,102 @@ type SampleState = {
 }
 
 local latest: SampleState = {}
+
+-- Poll bookkeeping that survives a reload (kv `polls`): per source, when it was last asked, when the next ask is due
+-- (its backoff included) and its last good numbers (percentages, amounts, reset times; never a token or key). A
+-- reload shows those numbers and asks only when the next ask is due, so editing or reloading the plugin does not
+-- hammer the vendors. Ids: `claude`, `agy`, registry ids, `credit:<id>`, and `run:shell` / `run:<id>` for the login
+-- shell and key_command runs. Also the age rules for numbers shown: older than STALE_MS they are marked with their
+-- age and dimmed; older than OLD_MS the bar shows "stale" instead of them.
+local polls: {
+	KV: string,
+	STALE_MS: number,
+	OLD_MS: number,
+	data: { [string]: { at: number, due: number, sample: any? } },
+	note: (id: string, delay_ms: number, sample: any?) -> (),
+	wait: (id: string) -> (number, any?),
+	drop: (id: string) -> (),
+	stale: (observed_ms: number?, now_ms: number) -> boolean,
+	old: (observed_ms: number?, now_ms: number) -> boolean,
+	ago: (observed_ms: number, now_ms: number) -> string,
+} = {
+	KV = "polls",
+	STALE_MS = 20 * 60 * 1000, -- above every poll interval's backoff ceiling (15 min)
+	OLD_MS = 24 * 3600 * 1000,
+	data = {},
+	note = function(_id: string, _delay_ms: number, _sample: any?) end,
+	wait = function(_id: string): (number, any?)
+		return 0, nil
+	end,
+	drop = function(_id: string) end,
+	stale = function(_o: number?, _n: number): boolean
+		return false
+	end,
+	old = function(_o: number?, _n: number): boolean
+		return false
+	end,
+	ago = function(_o: number, _n: number): string
+		return ""
+	end,
+}
+do
+	local ok_kv, raw = pcall(tern.kv.get, polls.KV)
+	if ok_kv and type(raw) == "string" then
+		local ok_dec, decoded = pcall(tern.json.decode, raw)
+		if ok_dec and type(decoded) == "table" then
+			for id, rec in pairs(decoded) do
+				if type(id) == "string" and type(rec) == "table" and type(rec.at) == "number" and type(rec.due) == "number" then
+					polls.data[id] = { at = rec.at, due = rec.due, sample = if type(rec.sample) == "table" then rec.sample else nil }
+				end
+			end
+		end
+	end
+	local function save()
+		pcall(function()
+			tern.kv.set(polls.KV, tern.json.encode(polls.data))
+		end)
+	end
+	polls.note = function(id: string, delay_ms: number, sample: any?)
+		local now_ms = math.floor(os.time() * 1000)
+		local prev = polls.data[id]
+		polls.data[id] = { at = now_ms, due = now_ms + delay_ms, sample = if sample ~= nil then sample elseif prev then prev.sample else nil }
+		save()
+	end
+	-- (ms until the next ask is due, 0 when it is due now; the saved numbers)
+	polls.wait = function(id: string): (number, any?)
+		local rec = polls.data[id]
+		if not rec then
+			return 0, nil
+		end
+		local now_ms = math.floor(os.time() * 1000)
+		-- A clock that went backwards, or a due time further out than any backoff, is not trusted.
+		if rec.at > now_ms or rec.due - now_ms > 30 * 60 * 1000 then
+			return 0, rec.sample
+		end
+		return math.max(0, rec.due - now_ms), rec.sample
+	end
+	polls.drop = function(id: string)
+		if polls.data[id] then
+			polls.data[id] = nil
+			save()
+		end
+	end
+	polls.stale = function(observed_ms: number?, now_ms: number): boolean
+		return observed_ms ~= nil and now_ms - observed_ms > polls.STALE_MS
+	end
+	polls.old = function(observed_ms: number?, now_ms: number): boolean
+		return observed_ms ~= nil and now_ms - observed_ms > polls.OLD_MS
+	end
+	polls.ago = function(observed_ms: number, now_ms: number): string
+		local mins = math.max(0, math.floor((now_ms - observed_ms) / 60000))
+		if mins < 60 then
+			return string.format("%dm ago", mins)
+		elseif mins < 48 * 60 then
+			return string.format("%dh ago", mins // 60)
+		end
+		return string.format("%dd ago", mins // 1440)
+	end
+end
 -- Subscription sources found on this machine; refreshed every DETECT_MS by run_detection.
 local detected: { [string]: boolean } = { claude = false, agy = false }
 local detect_timer: TimerHandle? = nil
@@ -452,6 +548,9 @@ local function parse_scoped_windows(body: any): { ScopedWindow }
 end
 
 local schedule_claude: () -> ()
+local claude_expired: (err_key: string, msg: string) -> ()
+-- Marks Claude as having answered on this machine (kv `sub_seen`, shared with the registry sources).
+local claude_seen: () -> ()
 
 -- Returns a usable access token from credentials JSON, or (nil, error key, message).
 local function claude_token_from(creds_raw: string): (string?, string?, string?)
@@ -518,10 +617,7 @@ local function fetch_claude_usage(token: string)
 			return
 		end
 		if res.status == 401 or res.status == 403 then
-			set_claude_error("auth_" .. tostring(res.status), "HTTP " .. tostring(res.status) .. " (login expired)")
-			latest.claude = { ok = false, expired = true, observed_ms = cb_now }
-			refresh_ui()
-			schedule_claude()
+			claude_expired("auth_" .. tostring(res.status), "HTTP " .. tostring(res.status) .. " (login expired)")
 			return
 		end
 		if res.status < 200 or res.status >= 300 then
@@ -551,6 +647,7 @@ local function fetch_claude_usage(token: string)
 		end
 
 		clear_claude_error()
+		claude_seen()
 		latest.claude = {
 			ok = true,
 			expired = false,
@@ -567,12 +664,22 @@ local function fetch_claude_usage(token: string)
 	end)
 end
 
-local function fail_claude(err_key: string, msg: string)
+-- Login missing or expired. A rate-limit backoff ends here too: the next answer comes from a new login. Earlier
+-- numbers stay, marked expired; a Claude that never answered here gets no numbers and (see shown_sub) is not put in
+-- the bar by itself, so a machine with only the `claude` binary shows no warning there.
+claude_expired = function(err_key: string, msg: string)
 	set_claude_error(err_key, msg)
-	latest.claude = { ok = false, expired = true, observed_ms = now_epoch_ms() }
+	claude_delay_ms = CLAUDE_POLL_MS
+	local prev = latest.claude
+	if prev and prev.ok then
+		prev.expired = true
+	else
+		latest.claude = { ok = false, expired = true, observed_ms = now_epoch_ms() }
+	end
 	refresh_ui()
 	schedule_claude()
 end
+local fail_claude = claude_expired
 
 -- Token from ~/.claude/.credentials.json first, then the macOS login Keychain
 -- (Claude Code's storage on macOS; `security ... -w` prints the JSON to the pipe, never logged).
@@ -806,6 +913,7 @@ local function poll_agy()
 			return
 		end
 		if res.timed_out or res.status ~= 0 then
+			polls.note("agy", AGY_POLL_MS, nil)
 			set_agy_error(
 				"proc_" .. tostring(res.status) .. "_" .. tostring(res.timed_out),
 				string.format("command failed (status=%d, timed_out=%s)", res.status, tostring(res.timed_out))
@@ -823,6 +931,7 @@ local function poll_agy()
 
 		clear_agy_error()
 		latest.agy = parsed
+		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms })
 		refresh_ui()
 	end)
 
@@ -1222,8 +1331,9 @@ local function load_config(): Config
 	return cfg
 end
 
--- `[export ]NAME=value` lines for the wanted names; the last literal value wins. Values using command
--- substitution ($( or backticks) cannot be evaluated and are skipped.
+-- `[export ]NAME=value` lines for the wanted names; the last literal value wins. A value the shell would expand
+-- (`$VAR`, `${…}`, `$(…)` or backticks, bare or in double quotes) cannot be evaluated here and is skipped; inside
+-- single quotes they are literal and kept.
 local function parse_env_assignments(text: string, wanted: { [string]: boolean }): { [string]: string }
 	local found: { [string]: string } = {}
 	for raw_line in string.gmatch(text, "[^\n]+") do
@@ -1233,9 +1343,10 @@ local function parse_env_assignments(text: string, wanted: { [string]: boolean }
 			name, rest = string.match(line, "^%s*([%a_][%w_]*)=(.*)$")
 		end
 		if name and rest and wanted[name] then
-			local _, quoted = string.match(rest, "^([\"'])(.-)%1")
+			local quote, quoted = string.match(rest, "^([\"'])(.-)%1")
 			local val = quoted or string.match(rest, "^([^%s#\"']+)")
-			if val and val ~= "" and not string.find(val, "$(", 1, true) and not string.find(val, "`", 1, true) then
+			local literal = quote == "'" or (val ~= nil and not string.find(val, "[%$`\\]"))
+			if val and val ~= "" and literal then
 				found[name] = val
 			end
 		end
@@ -1279,7 +1390,7 @@ local ENV_MARK = "@@agent-quota-env@@"
 
 -- Each runs once per load, again on Refresh or when its input (`signature`) changes; never on a timer, since a
 -- vault may prompt and startup files may start things.
-type KeyRun = { done: boolean?, signature: string?, running: boolean }
+type KeyRun = { done: boolean?, signature: string?, running: boolean, forced: boolean?, retry: TimerHandle? }
 
 local shell_values: { [string]: string } = {}
 local shell_run: KeyRun = { running = false }
@@ -1287,15 +1398,34 @@ local command_values: { [string]: string } = {}
 local command_runs: { [string]: KeyRun } = {}
 local redetect_keys: () -> ()
 
-local function key_run_due(run: KeyRun, signature: string): boolean
-	return not run.running and (not run.done or run.signature ~= signature)
+-- Not more often than every 10 minutes across reloads either (kv `polls`, `run:<id>`), unless Refresh asked or the
+-- input changed; a run held back is tried again when its cooldown ends.
+local function key_run_due(run: KeyRun, signature: string, cool_id: string): boolean
+	if run.running or (run.done and run.signature == signature) then
+		return false
+	end
+	local wait, saved = polls.wait(cool_id)
+	if wait > 0 and not run.forced and not run.done and type(saved) == "table" and saved.signature == signature then
+		if not run.retry then
+			run.retry = tern.timer(wait + 1000, function()
+				run.retry = nil
+				redetect_keys()
+			end)
+		end
+		return false
+	end
+	run.forced = nil
+	polls.note(cool_id, 10 * 60 * 1000, { signature = signature })
+	return true
 end
 
 -- Cached values stay in use until a newer run replaces them.
 local function expire_key_runs()
 	shell_run.done = false
+	shell_run.forced = true
 	for _, run in pairs(command_runs) do
 		run.done = false
+		run.forced = true
 	end
 end
 
@@ -1333,7 +1463,7 @@ local function capture_shell_env(wanted: { [string]: boolean })
 	end
 	table.sort(names)
 	local signature = table.concat(names, " ")
-	if tern.runtime.os == "windows" or not key_run_due(shell_run, signature) or not gate.enabled("shell") then
+	if tern.runtime.os == "windows" or not gate.enabled("shell") or not key_run_due(shell_run, signature, "run:shell") then
 		return
 	end
 	local shell = tern.getenv("SHELL")
@@ -1369,7 +1499,7 @@ local function run_key_command(id: string, argv: { string })
 		command_runs[id] = run
 	end
 	local signature = table.concat(argv, "\0")
-	if not key_run_due(run, signature) then
+	if not key_run_due(run, signature, "run:" .. id) then
 		return
 	end
 	run_for_key(run, signature, "key_command for " .. id, argv, nil, function(out)
@@ -1379,9 +1509,11 @@ local function run_key_command(id: string, argv: { string })
 	end)
 end
 
--- key_command -> Tern's env -> shell profile files -> plugin kv `<id>_api_key` -> config key files.
--- The login shell is asked only for what all of these miss.
-local function find_key(p: { id: string, env: { string } }, profiles: { { [string]: string } }, extra: { { [string]: string } }): string?
+-- key_command -> Tern's env -> what the login shell exported (when its capture is on and has run) -> shell profile
+-- files -> plugin kv `<id>_api_key` -> config key files. The shell's value comes before the profile parse: it is what
+-- the startup files really export after every reassignment and `source`, where a parsed line may be stale. The login
+-- shell is run only for names all the other sources miss.
+local function find_key(p: { id: string, env: { string } }, profiles: { { [string]: string } }, extra: { { [string]: string } }, use_shell: boolean): string?
 	if command_values[p.id] then
 		return command_values[p.id]
 	end
@@ -1389,6 +1521,12 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 		local v = tern.getenv(name)
 		if type(v) == "string" and v ~= "" then
 			return v
+		end
+	end
+	if use_shell then
+		local from_shell = lookup({ shell_values }, p.env)
+		if from_shell then
+			return from_shell
 		end
 	end
 	local from_profile = lookup(profiles, p.env)
@@ -1428,6 +1566,8 @@ local function schedule_credit(id: string, st: CreditState)
 	if st.timer then
 		st.timer:cancel()
 	end
+	local s = st.sample
+	polls.note("credit:" .. id, st.delay_ms, if s and s.ok then s else nil)
 	st.timer = tern.timer(st.delay_ms, function()
 		st.timer = nil
 		poll_credit(id)
@@ -1437,7 +1577,7 @@ end
 poll_credit = function(id: string)
 	local p = credit_by_id[id]
 	local st = credit_state[id]
-	if unloaded or not p or not st or st.in_flight then
+	if unloaded or not p or not st or st.in_flight or st.key == "" then
 		return
 	end
 	if st.endpoint > #p.endpoints then
@@ -1548,14 +1688,31 @@ local function set_credit_key(p: CreditProvider, key: string?): boolean
 	local st = credit_state[p.id]
 	if st then
 		if st.key ~= key then
+			local was_waiting = st.key == ""
 			st.key = key
 			st.endpoint = 1
+			-- A key that arrived after a reload's wait: ask now unless the saved due time is still ahead.
+			if was_waiting and not st.timer then
+				poll_credit(p.id)
+			end
 		end
 		return false
 	end
-	credit_state[p.id] = { key = key, in_flight = false, delay_ms = p.poll_ms, endpoint = 1 }
+	local wait, saved = polls.wait("credit:" .. p.id)
+	local fresh: CreditState = { key = key, in_flight = false, delay_ms = p.poll_ms, endpoint = 1 }
+	credit_state[p.id] = fresh
 	tern.log.info("agent-quota: detected " .. p.id)
-	poll_credit(p.id)
+	if type(saved) == "table" and saved.ok == true and type(saved.observed_ms) == "number" then
+		fresh.sample = saved :: any
+	end
+	if wait > 0 and key ~= "" then
+		fresh.timer = tern.timer(wait, function()
+			fresh.timer = nil
+			poll_credit(p.id)
+		end)
+	elseif key ~= "" then
+		poll_credit(p.id)
+	end
 	return true
 end
 
@@ -1582,6 +1739,12 @@ local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, gh_no
 	seen_key = "sub_seen",
 	gh_block = nil,
 }
+claude_seen = function()
+	if not subs_cfg.seen.claude then
+		subs_cfg.seen.claude = true
+		pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
+	end
+end
 do
 	-- Keys of earlier versions: a remembered `disable` list and a failed gh Keychain read. Never read again.
 	pcall(tern.kv.set, "disable_last", nil)
@@ -1749,7 +1912,9 @@ end
 
 -- One rate-limit bucket's windows; `prefix` names the bucket when there are several.
 local function codex_bucket_windows(b: any, prefix: string?, blocking: boolean, out: { Window })
-	for _, w in ipairs({ b.primary, b.secondary }) do
+	-- Indexed, not ipairs: a bucket may have only `secondary` (ipairs would stop at the missing `primary`).
+	for _, key in ipairs({ "primary", "secondary" }) do
+		local w = b[key]
 		if type(w) == "table" and type(w.usedPercent) == "number" then
 			local mins = num(w.windowDurationMins)
 			local label = if mins then window_label_for_mins(mins) else "limit"
@@ -2767,6 +2932,8 @@ poll_sub = function(id: string)
 			return
 		end
 		apply_sub_outcome(p, st, out)
+		local smp = st.sample
+		polls.note(id, st.delay_ms, if smp and smp.ok then smp else nil)
 		schedule_sub(id, st)
 		-- The Sources list and the connected-but-empty rows show every outcome, also one that keeps a source hidden.
 		refresh_ui()
@@ -2801,9 +2968,23 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 		end
 		return false
 	end
-	sub_state[p.id] = { key = key, in_flight = false, delay_ms = SUB_POLL_MS, hidden = true }
+	local fresh: SubState = { key = key, in_flight = false, delay_ms = SUB_POLL_MS, hidden = true }
+	sub_state[p.id] = fresh
 	tern.log.info("agent-quota: detected " .. p.id)
-	poll_sub(p.id)
+	-- After a reload: the saved numbers show, and the vendor is asked when the next ask is due.
+	local wait, saved = polls.wait(p.id)
+	if type(saved) == "table" and saved.ok == true and type(saved.windows) == "table" and type(saved.observed_ms) == "number" then
+		fresh.sample = saved :: any
+		fresh.hidden = false
+	end
+	if wait > 0 then
+		fresh.timer = tern.timer(wait, function()
+			fresh.timer = nil
+			poll_sub(p.id)
+		end)
+	else
+		poll_sub(p.id)
+	end
 	return true
 end
 
@@ -2934,12 +3115,19 @@ local function detect_credit_providers(): boolean
 		if argv then
 			run_key_command(p.id, argv)
 		end
-		local key = find_key(p, profiles, extra)
+		local key = find_key(p, profiles, extra, cfg.shell_env)
 		if not key and not argv then
 			unresolved = true
 		end
-		if not key and cfg.shell_env then
-			key = lookup({ shell_values }, p.env)
+		-- After a reload a key that comes from a key_command or the login shell may wait for that run's cooldown;
+		-- meanwhile the saved numbers stay (key "": shown, not asked).
+		if not key then
+			local cmd_run = command_runs[p.id]
+			local cooling = (argv ~= nil and not (cmd_run and cmd_run.done)) or (cfg.shell_env and not shell_run.done)
+			local _, saved = polls.wait("credit:" .. p.id)
+			if cooling and type(saved) == "table" and saved.ok == true then
+				key = ""
+			end
 		end
 		if set_credit_key(p, key) then
 			changed = true
@@ -2957,10 +3145,7 @@ local function detect_credit_providers(): boolean
 			if type(v) == "string" and v ~= "" then
 				return v
 			end
-			local found = lookup(profiles, { name }) or lookup(extra, { name })
-			if not found and cfg.shell_env then
-				found = shell_values[name]
-			end
+			local found = (if cfg.shell_env then shell_values[name] else nil) or lookup(profiles, { name }) or lookup(extra, { name })
 			if found then
 				return found
 			end
@@ -3164,7 +3349,11 @@ local function claude_rows(c: ClaudeSample, now_ms: number): { WidgetCardRow }
 	if not c.ok then
 		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
 	end
-	return window_rows("Claude", claude_windows(c), now_ms)
+	local rows = window_rows("Claude", claude_windows(c), now_ms)
+	if c.expired then
+		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
+	end
+	return rows
 end
 
 local function agy_rows(a: AgySample, now_ms: number): { WidgetCardRow }
@@ -3498,7 +3687,7 @@ local function pickable_section(rows: { WidgetCardRow }, id: string, name: strin
 end
 
 -- One subscription's rows in the card, and what its one-row form shows when the card runs out of rows.
-type CardSection = { id: string, name: string, logo: string, rows: { WidgetCardRow }, windows: { Window }, note: string?, note_tone: string? }
+type CardSection = { id: string, name: string, logo: string, rows: { WidgetCardRow }, windows: { Window }, note: string?, note_tone: string?, observed: number? }
 
 -- The one-row form: the binding window's figures beside the logo, still selectable.
 local function compact_row(sec: CardSection, now_ms: number): WidgetCardRow
@@ -3790,12 +3979,12 @@ local function render_agents(): WidgetView?
 		claude_section = { { label = "Claude", text = waiting, tone = "muted logo-claude" } }
 	end
 	if #claude_section > 0 then
-		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {} })
+		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, observed = if c and c.ok then c.observed_ms else nil })
 	end
 
 	local a = latest.agy
 	if a then
-		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a) })
+		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a), observed = a.observed_ms })
 	end
 
 	for _, p in ipairs(SUB_PROVIDERS) do
@@ -3810,7 +3999,7 @@ local function render_agents(): WidgetView?
 			elseif smp.ok and smp.stale then
 				note, note_tone = "Refresh failed", "warn"
 			end
-			table.insert(sections, { id = p.id, name = p.name, logo = p.logo, rows = sub_rows(p, smp, now_ms), windows = if smp.ok then smp.windows else {}, note = note, note_tone = note_tone })
+			table.insert(sections, { id = p.id, name = p.name, logo = p.logo, rows = sub_rows(p, smp, now_ms), windows = if smp.ok then smp.windows else {}, note = note, note_tone = note_tone, observed = if smp.ok then smp.observed_ms else nil })
 		end
 	end
 
@@ -3822,6 +4011,10 @@ local function render_agents(): WidgetView?
 				table.insert(credit_rows_all, head_row("API credit"))
 			end
 			for _, r in ipairs(credit_rows(p, s)) do
+				if s.ok and polls.stale(s.observed_ms, now_ms) then
+					r.text = r.text .. " · " .. polls.ago(s.observed_ms, now_ms)
+					r.tone = (if r.tone then r.tone .. " " else "") .. "stale"
+				end
 				table.insert(credit_rows_all, pickable(r, "pin-api-" .. p.id, p.name, api ~= nil and api.id == p.id))
 			end
 		end
@@ -3840,6 +4033,16 @@ local function render_agents(): WidgetView?
 	else
 		local waiting = sources.missing()
 		fit_sections(sections, #credit_rows_all + #waiting + 1, sub, now_ms)
+		-- Numbers older than polls.STALE_MS say how old they are, and the section is dimmed.
+		for _, sec in ipairs(sections) do
+			if sec.observed and polls.stale(sec.observed, now_ms) then
+				local age = "stale · " .. polls.ago(sec.observed, now_ms)
+				sec.rows[1].text = age
+				for _, r in ipairs(sec.rows) do
+					r.tone = (if r.tone then r.tone .. " " else "") .. "stale"
+				end
+			end
+		end
 		for _, sec in ipairs(sections) do
 			pickable_section(sec.rows, "pin-sub-" .. sec.id, sec.name, sub == sec.id)
 			for _, r in ipairs(sec.rows) do
@@ -3868,6 +4071,7 @@ local function render_agents(): WidgetView?
 		icon = "app-claude"
 		if c and c.ok then
 			windows = claude_windows(c)
+			failed = c.expired
 		elseif c then
 			failed = true
 			table.insert(parts, if c.expired then "Login expired" else "Unavailable")
@@ -3898,14 +4102,42 @@ local function render_agents(): WidgetView?
 			table.insert(parts, "…")
 		end
 	end
+	-- Old numbers: their age after them, dimmed; past polls.OLD_MS "stale" in their place.
+	local observed: number? = nil
+	if sub == "claude" and c and c.ok then
+		observed = c.observed_ms
+	elseif sub == "agy" and a then
+		observed = a.observed_ms
+	elseif sub and sub_state[sub] and sub_state[sub].sample then
+		observed = (sub_state[sub].sample :: SubSample).observed_ms
+	end
+	local dim = false
+	if #windows > 0 and polls.old(observed, now_ms) then
+		windows = {}
+		table.insert(parts, "stale")
+		dim = true
+	end
 	local top = binding_window(windows)
 	if top then
-		table.insert(parts, bar_pct_text(top.used_pct :: number))
+		local text = bar_pct_text(top.used_pct :: number)
+		if polls.stale(observed, now_ms) then
+			text ..= " (" .. polls.ago(observed :: number, now_ms) .. ")"
+			dim = true
+		end
+		table.insert(parts, text)
 	end
 	if api then
 		local s = credit_sample(api.id) :: CreditSample
-		if credit_usable(s) then
-			table.insert(parts, if s.balance ~= nil then format_usd(s.balance) else credit_amount(s))
+		if credit_usable(s) and polls.old(s.observed_ms, now_ms) then
+			table.insert(parts, "stale")
+			dim = true
+		elseif credit_usable(s) then
+			local text = if s.balance ~= nil then format_usd(s.balance) else credit_amount(s)
+			if polls.stale(s.observed_ms, now_ms) then
+				text ..= " (" .. polls.ago(s.observed_ms, now_ms) .. ")"
+				dim = true
+			end
+			table.insert(parts, text)
 			failed = failed or not credit_healthy(s)
 		else
 			table.insert(parts, "Unavailable")
@@ -3919,6 +4151,8 @@ local function render_agents(): WidgetView?
 		tone = "error"
 	elseif not tone and failed then
 		tone = "warn"
+	elseif not tone and dim then
+		tone = "muted"
 	end
 	local title_name = if sub then sub_title_name(sub) else nil
 	return {
@@ -3967,7 +4201,11 @@ local function render_claude(): WidgetView?
 			card = rows,
 		}
 	end
-	return quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms))
+	local view = quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms))
+	if c.expired and not view.tone then
+		view.tone = "warn"
+	end
+	return view
 end
 
 local function render_agy(): WidgetView?
@@ -4103,6 +4341,8 @@ sources.act = function(row: string, act: string): boolean
 		end
 		command_values[id] = nil
 		command_runs[id] = nil
+		polls.drop(id)
+		polls.drop("run:" .. id)
 		if id == "claude" then
 			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
 			latest.claude = nil
@@ -4261,6 +4501,9 @@ local function quota_card(key: string, icon: string, name: string, windows: { Wi
 	if #children > SECTION_SCROLL_AFTER then
 		children = { tern.ui.node("scroll", { key = "windows", gap = "sm", variant = "bar", max = { h = SECTION_MAX_H } }, children) }
 	end
+	if not stale and polls.stale(observed_ms, now_ms) then
+		stale = "Last updated " .. polls.ago(observed_ms, now_ms) .. "."
+	end
 	if stale then
 		table.insert(children, tern.ui.node("text", { key = "stale", spans = { tern.ui.span(stale, "warning") } }))
 	end
@@ -4281,6 +4524,9 @@ local function credit_card(p: CreditProvider, st: CreditState, now_ms: number): 
 		return error_card(key, p.icon, p.name, "Credit unavailable. Check the API key; details are in Tern's log.", nil)
 	end
 	local figure, details = credit_figures(s)
+	if polls.stale(s.observed_ms, now_ms) then
+		table.insert(details, "updated " .. polls.ago(s.observed_ms, now_ms))
+	end
 	local head: { any } = { ui.span(figure, if credit_healthy(s) then "strong" else "strong warning") }
 	if #details > 0 then
 		table.insert(head, ui.span("  " .. table.concat(details, " · "), "muted"))
@@ -4339,7 +4585,8 @@ local function render_quota_block(cx: BlockCx): BlockView
 	if detected.claude then
 		local c = latest.claude
 		if c and c.ok then
-			table.insert(cards, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, nil, now_ms))
+			local note = if c.expired then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." else nil
+			table.insert(cards, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms))
 		elseif c then
 			table.insert(cards, error_card("claude", "provider-anthropic", "Claude", "Login expired. Sign in again with Claude Code, then refresh.", last_claude_msg))
 		elseif last_claude_err then
@@ -4489,6 +4736,7 @@ schedule_claude = function()
 		claude_timer:cancel()
 		claude_timer = nil
 	end
+	polls.note("claude", claude_delay_ms, nil)
 	claude_timer = tern.timer(claude_delay_ms, function()
 		claude_timer = nil
 		if unloaded then
@@ -4656,12 +4904,37 @@ local function set_detected(name: string, found: boolean)
 	detected[name] = found
 	if found then
 		tern.log.info("agent-quota: detected " .. name)
+		-- After a reload the saved numbers show and the source is asked when its next ask is due, not at once.
+		local wait, saved = polls.wait(name)
 		if name == "claude" then
 			claude_delay_ms = CLAUDE_POLL_MS
-			poll_claude()
+			if wait > 0 then
+				cancel_timer(claude_timer)
+				claude_timer = tern.timer(wait, function()
+					claude_timer = nil
+					if not unloaded then
+						poll_claude()
+					end
+				end)
+			else
+				poll_claude()
+			end
 		else
-			poll_agy()
-			schedule_agy()
+			if wait > 0 and type(saved) == "table" and type(saved.entries) == "table" then
+				latest.agy = saved :: any
+			end
+			if wait > 0 then
+				agy_timer = tern.timer(wait, function()
+					agy_timer = nil
+					if not unloaded then
+						poll_agy()
+						schedule_agy()
+					end
+				end)
+			else
+				poll_agy()
+				schedule_agy()
+			end
 		end
 	else
 		tern.log.info("agent-quota: " .. name .. " no longer detected")
@@ -4716,6 +4989,11 @@ detect_once = function()
 			tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
 		end)
 		refresh_ui()
+	end
+	for id in pairs(gate.ids) do
+		if not on[id] then
+			polls.drop(id)
+		end
 	end
 
 	local home = home_dir()

@@ -195,6 +195,16 @@
 	color: var(--ok);
 }
 
+/* The check of a picked row sits right: text in such a row (an age, "Credit unavailable") moves in to clear it. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked']:not([data-tone~='aq']) .wgc-plugin-v {
+	padding-right: 18px;
+}
+
+/* Numbers older than 20 minutes: their age shows on the section title and the rows are dimmed. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='stale'] {
+	opacity: 0.55;
+}
+
 /* Section titles, split by hairlines. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='head'] .wgc-k {
 	font-weight: 600;
