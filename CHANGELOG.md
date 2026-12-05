@@ -31,6 +31,7 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ### Changed
 
+- In the hover card a subscription is picked for the bar by its title row; the usage rows under it no longer highlight or take clicks.
 - Copilot gets the GitHub CLI's token from `gh auth token --hostname github.com` instead of reading gh's macOS Keychain item.
 - A value from the login-shell capture now comes before a literal parsed from the shell files.
 - `agy` and `codex` run by absolute path with the PATH Tern gives processes (the login shell's), no longer with a PATH the plugin builds.

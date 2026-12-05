@@ -3784,10 +3784,10 @@ local function pickable(row: WidgetCardRow, id: string, name: string, picked: bo
 	return row
 end
 
--- A whole subscription section picks it; only its title row carries the outline.
+-- A subscription section is picked by its title row; the rows under it are plain, with no hover highlight.
 local function pickable_section(rows: { WidgetCardRow }, id: string, name: string, picked: boolean)
-	for i, row in ipairs(rows) do
-		pickable(row, if i == 1 then id else id .. "-" .. tostring(i), name, picked and i == 1)
+	if rows[1] then
+		pickable(rows[1], id, name, picked)
 	end
 end
 
