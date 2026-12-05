@@ -28,21 +28,57 @@ for _, id in ipairs({ "claude", "antigravity", "openrouter" }) do
 	end
 end
 
--- Tern's Claude icon is monochrome: the bar shows the brand-coloured mark while Claude is the shown subscription.
+-- Widget rules leave out `#widgetbar`, so the previews in the widget editor get the logos too.
+
+-- Tern's Claude icon is monochrome: the widget shows the brand-coloured mark while Claude is the shown subscription.
 if has("icons/claude.svg") then
-	table.insert(rules, "#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico { background: url(icons/claude.svg) center / contain no-repeat; }")
-	table.insert(rules, "#widgetbar .wg[data-widget='agent-quota/agents'][title$='Claude'] .wg-ico > * { visibility: hidden; }")
+	table.insert(rules, ".wg[data-widget='agent-quota/agents'][title^='Agent quota · Claude'] .wg-ico { background: url(icons/claude.svg) center / contain no-repeat; }")
+	table.insert(rules, ".wg[data-widget='agent-quota/agents'][title^='Agent quota · Claude'] .wg-ico > * { visibility: hidden; }")
+end
+
+-- The combined widget has one icon, the subscription's. The API figure it shows gets its logo before it: the title
+-- ends in `API:<logo>`, and the host leaves an em space before the figure and names the text before it, `‹42%›`. That
+-- text, set unseen in the same font from the text's left edge, places the logo in the em space: one rule per text the
+-- host names (host.luau, render_agents). Without a name the logo follows the figures.
+local AGENTS = ".wg[data-widget='agent-quota/agents']"
+local LEFT = AGENTS .. "[title*='› API:'] .wg-v"
+table.insert(rules, LEFT .. " { position: relative; }")
+table.insert(rules, LEFT .. "::after { position: absolute; left: 0; top: 0; bottom: 0; white-space: pre; color: transparent; padding-right: 1em; background-position: right center; background-size: 1em auto; background-repeat: no-repeat; }")
+local heads = { "", "…", "stale", "Unavailable", "Login expired", "Key rejected" }
+for n = 0, 100 do
+	table.insert(heads, tostring(n) .. "%")
+end
+for _, head in ipairs(heads) do
+	table.insert(rules, string.format("%s[title*='‹%s› API:'] .wg-v::after { content: '%s'; }", AGENTS, head, if head == "" then "" else head .. " · "))
+end
+
+-- A later rule for the same logo wins, as with the card rows.
+local function api_logo(id: string, light: string, dark: string?)
+	local before = string.format("%s[title$='› API:%s'] .wg-v::after", AGENTS, id)
+	local after = string.format("%s[title$='API:%s']:not([title*='› API:'])::after", AGENTS, id)
+	table.insert(rules, string.format("%s { background-image: url(%s); }", before, light))
+	table.insert(rules, string.format("%s { content: ''; flex: none; width: 15px; height: 13px; background: url(%s) center / contain no-repeat; }", after, light))
+	-- The editor's preview tile is narrow: a shorter bar there keeps the balance from being cut off.
+	table.insert(rules, string.format(".wg-pv %s[title$='API:%s'] .wg-bar { width: 20px; }", AGENTS, id))
+	if dark then
+		table.insert(rules, string.format("[data-theme='dark'] %s, [data-theme='dark'] %s { background-image: url(%s); }", before, after, dark))
+	end
+end
+
+if has("icons/openrouter.svg") then
+	api_logo("openrouter", "icons/openrouter.svg", nil)
 end
 
 -- OpenGateway has no icon in Tern's set: its logo replaces the generic one in its widget, card and block card.
 if has("icons/opengateway-light.svg") then
 	local dark = if has("icons/opengateway-dark.svg") then "icons/opengateway-dark.svg" else nil
 	row_logo("opengateway", "icons/opengateway-light.svg", dark, "19px auto")
-	local ico = "#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico, .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
+	api_logo("opengateway", "icons/opengateway-light.svg", dark)
+	local ico = ".wg[data-widget='agent-quota/credit'] .wg-ico, .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
 	table.insert(rules, ico .. " { background: url(icons/opengateway-light.svg) center / contain no-repeat; }")
-	table.insert(rules, "#widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico > *, .wgc[data-widget='agent-quota/credit'] .wgc-ico > *, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic > * { visibility: hidden; }")
+	table.insert(rules, ".wg[data-widget='agent-quota/credit'] .wg-ico > *, .wgc[data-widget='agent-quota/credit'] .wgc-ico > *, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic > * { visibility: hidden; }")
 	if dark then
-		local dark_ico = "[data-theme='dark'] #widgetbar .wg[data-widget='agent-quota/credit'] .wg-ico, [data-theme='dark'] .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-theme='dark'] [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
+		local dark_ico = "[data-theme='dark'] .wg[data-widget='agent-quota/credit'] .wg-ico, [data-theme='dark'] .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-theme='dark'] [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
 		table.insert(rules, dark_ico .. " { background-image: url(" .. dark .. "); }")
 	end
 end
@@ -54,7 +90,9 @@ if ok_list and type(names) == "table" then
 		local id = string.match(file, "^([%w%-]+)%.svg$")
 		if id and not string.match(id, "%-dark$") then
 			local dark = id .. "-dark.svg"
-			row_logo(id, "icons/providers/" .. file, if has("icons/providers/" .. dark) then "icons/providers/" .. dark else nil, nil)
+			local dark_file = if has("icons/providers/" .. dark) then "icons/providers/" .. dark else nil
+			row_logo(id, "icons/providers/" .. file, dark_file, nil)
+			api_logo(id, "icons/providers/" .. file, dark_file)
 		end
 	end
 end

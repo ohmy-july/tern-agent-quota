@@ -2,6 +2,20 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- With local logo files, the **Agent quota** widget shows the picked API provider's logo before its balance (`42% · [logo] $12.50`).
+
+### Changed
+
+- The **Agent quota** bar no longer writes the age of old numbers (`41% (2h ago)`): it dims them, and the hover card and block say how old they are.
+
+### Fixed
+
+- The **Edit widgets…** previews show the local Claude and OpenGateway logos too, not only the widget bar.
+
 ## [0.2.0] - 2026-12-05
 
 ### Breaking
@@ -63,5 +77,6 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...main
+[Unreleased]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...main
+[0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...169472f
 [0.1.0]: https://github.com/ohmy-july/tern-agent-quota/tree/1c027a3

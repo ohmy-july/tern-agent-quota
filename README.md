@@ -21,7 +21,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 - 🔌 **Opt-in sources**: nothing of a subscription or an API credit provider is read, run or sent until you connect it. The hover card lists the logins and API keys found on this machine (by checking that their files exist or that a key name is set) and connects one with two clicks, after saying what it will read, run and send, and where.
 - 📊 **Gauges at a glance**: usage per window, reset countdown, and a tick for how much of the window has elapsed.
 - 📌 **Pick what the bar shows**: one subscription and one API balance, chosen with a click in the hover card.
-- 🕰️ **Honest numbers**: values older than 20 minutes show their age and are dimmed; a reload shows the last numbers instead of asking every vendor again.
+- 🕰️ **Honest numbers**: values older than 20 minutes are dimmed, with their age on the card; a reload shows the last numbers instead of asking every vendor again.
 - 🔁 **Used / Left** switch and one-click refresh.
 - 🌗 Light and dark themes.
 - 🧩 **Extensible**: add your own balance API in `config.json`.
@@ -48,11 +48,6 @@ You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instea
 ```
 
 API credit providers (OpenGateway, OpenRouter, and any you add in `config.json`) are connected the same way: a key you have set is sent only after you connect its provider.
-
-> [!NOTE]
-> Upgrading from 0.1.0? Subscriptions, API credit providers and the login-shell capture are now off until connected. See the [Changelog](CHANGELOG.md).
->
-> Provider logos are not included in this repository (see [Logos](#-logos)).
 
 ## 🔌 Supported sources
 
@@ -175,7 +170,7 @@ The **Agent quota** block (palette) shows one card per source with a meter for e
 
 The quota widgets offer the `bar`, `ring`, `graph` (one point per poll, up to 120) and `text` styles. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo); its gauge follows that subscription. In its hover card, click a subscription's title row or a provider's credit row to show that one; the checked rows are the current picks, remembered per machine. Until you pick, the first subscription that has shown numbers (Claude, else agy, else the others in order) and the first provider with money left are shown. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first, so each stays selectable.
 
-**Old numbers.** Numbers older than 20 minutes (above every poll interval and its backoff ceiling of 15 minutes) show their age: `stale · 2h ago` on the card section, which is dimmed, `Last updated 2h ago.` in the block, `41% (2h ago)` in the bar, dimmed. Older than 24 hours the bar shows `stale` in their place.
+**Old numbers.** Numbers older than 20 minutes (above every poll interval and its backoff ceiling of 15 minutes) show their age: `stale · 2h ago` on the card section, which is dimmed, `Last updated 2h ago.` in the block. The bar only dims them (a warning or error colour stays as it is) and leaves the age to the card. Older than 24 hours the bar shows `stale` in their place.
 
 **Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now (a source backing off after a rate limit is left alone).
 
@@ -183,7 +178,7 @@ The quota widgets offer the `bar`, `ring`, `graph` (one point per poll, up to 12
 
 ## 🎨 Logos
 
-Provider logos are **not included in this repository**: they are other companies' artwork and trademarks. Put your own copies at `icons/claude.svg`, `icons/antigravity.svg`, `icons/openrouter.svg`, `icons/opengateway-{light,dark}.svg` and `icons/providers/<id>.svg` (plus `-dark.svg` tints). `window.luau` adds a style rule only for the logo files present, at load (reload the plugin after adding some). Without them Tern's own icons show (the bar, the OpenGateway widget, the block) and card rows simply have no logo. The gauge and refresh icons are part of the repository and inlined in `styles.css`. A custom provider gets the logo matching its `id`, or the one named by an optional `logo` field (e.g. `"logo": "deepseek"`); without a match it keeps the generic icon. Logos come from the local plugin folder, so a window attached to a remote host shows Tern's icons for that host's plugin.
+Provider logos are **not included in this repository**: they are other companies' artwork and trademarks. Put your own copies at `icons/claude.svg`, `icons/antigravity.svg`, `icons/openrouter.svg`, `icons/opengateway-{light,dark}.svg` and `icons/providers/<id>.svg` (plus `-dark.svg` tints). `window.luau` adds a style rule only for the logo files present, at load (reload the plugin after adding some). Without them Tern's own icons show (the bar, the OpenGateway widget, the block) and card rows simply have no logo. The gauge and refresh icons are part of the repository and inlined in `styles.css`. With its logo file, the `credit` widget wears OpenGateway's mark, and the combined **Agent quota** widget shows the picked API provider's logo before its balance (also in the **Edit widgets…** previews). The host leaves an em space there only when it has that logo file; a percentage outside 0–100 keeps the logo after the figures, and a window without the logo file shows the em space empty. A custom provider gets the logo matching its `id`, or the one named by an optional `logo` field (e.g. `"logo": "deepseek"`); without a match it keeps the generic icon. Logos come from the local plugin folder, so a window attached to a remote host shows Tern's icons for that host's plugin.
 
 ## ⚙️ Configuration
 

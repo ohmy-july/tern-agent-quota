@@ -4310,7 +4310,8 @@ local function render_agents(): WidgetView?
 			table.insert(parts, "…")
 		end
 	end
-	-- Old numbers: their age after them, dimmed; past polls.OLD_MS "stale" in their place.
+	-- Old numbers are dimmed (the card and block say their age; the bar does not); past polls.OLD_MS "stale" in
+	-- their place.
 	local observed: number? = nil
 	if sub == "claude" and c and c.ok then
 		observed = c.observed_ms
@@ -4328,12 +4329,10 @@ local function render_agents(): WidgetView?
 	local top = binding_window(windows)
 	if top then
 		local text = bar_pct_text(top.used_pct :: number)
-		if polls.stale(observed, now_ms) then
-			text ..= " (" .. polls.ago(observed :: number, now_ms) .. ")"
-			dim = true
-		end
+		dim = dim or polls.stale(observed, now_ms)
 		table.insert(parts, text)
 	end
+	local head = table.concat(parts, " · ")
 	if api then
 		local s = credit_sample(api.id) :: CreditSample
 		if credit_usable(s) and polls.old(s.observed_ms, now_ms) then
@@ -4341,10 +4340,7 @@ local function render_agents(): WidgetView?
 			dim = true
 		elseif credit_usable(s) then
 			local text = if s.balance ~= nil then format_usd(s.balance) else credit_amount(s)
-			if polls.stale(s.observed_ms, now_ms) then
-				text ..= " (" .. polls.ago(s.observed_ms, now_ms) .. ")"
-				dim = true
-			end
+			dim = dim or polls.stale(s.observed_ms, now_ms)
 			table.insert(parts, text)
 			failed = failed or not credit_healthy(s)
 		else
@@ -4360,14 +4356,39 @@ local function render_agents(): WidgetView?
 	elseif not tone and failed then
 		tone = "warn"
 	elseif not tone and dim then
-		tone = "muted"
+		tone = "aq-old" -- not "muted" (also "No agents"): styles.css fades this one
 	end
+	-- window.luau reads the title: the widget has no attribute for its icon, and no second icon for the balance.
+	local named: { string } = {}
 	local title_name = if sub then sub_title_name(sub) else nil
+	if title_name then
+		table.insert(named, title_name)
+	end
+	if api then
+		local logo = api.logo or api.id
+		-- With the logo file here, an em space before the API figure holds the logo, and the title names the text
+		-- before it (`‹42%›`): the window's sheet sets that text, unseen, before the logo to place it. Only a fixed
+		-- set of texts has a rule (window.luau); others keep the logo after the figures.
+		local function file(rel: string): boolean
+			local ok_fs, found = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/" .. rel)
+			return ok_fs and found == true
+		end
+		local n = tonumber(string.match(head, "^(%d+)%%$"))
+		local fixed = head == "" or (n ~= nil and n <= 100) or head == "…" or head == "stale" or head == "Unavailable" or head == "Login expired" or head == "Key rejected"
+		-- The API branch above added exactly one part, the last. The files are the ones window.luau draws.
+		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
+		local drawn = (ruled and file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and file("openrouter.svg")) or (logo == "opengateway" and file("opengateway-light.svg"))
+		if fixed and drawn then
+			parts[#parts] = "\u{2003} " .. parts[#parts]
+			table.insert(named, "‹" .. head .. "› API:" .. logo)
+		else
+			table.insert(named, "API:" .. logo)
+		end
+	end
 	return {
 		text = if #parts > 0 then table.concat(parts, " · ") else "Unavailable",
 		icon = icon,
-		-- styles.css reads the shown subscription from the title: the widget has no attribute for its icon.
-		title = if title_name then "Agent quota · " .. title_name else nil,
+		title = if #named > 0 then "Agent quota · " .. table.concat(named, " · ") else nil,
 		tone = tone,
 		value = if used ~= nil then clamp(shown_pct(used) / 100, 0, 1) else nil,
 		series = if sub then series(sub) else nil,

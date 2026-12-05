@@ -541,3 +541,9 @@
 .wgc[data-widget='agent-quota/agents'] .wgc-ico > * {
 	visibility: hidden;
 }
+
+/* Old numbers in the combined widget (tone `aq-old`): the bar does not write their age, and Tern's muted tone is the
+   widget's usual colour, so the whole widget is faded. */
+#widgetbar .wg[data-widget='agent-quota/agents'][data-tone='aq-old'] {
+	opacity: 0.5;
+}
