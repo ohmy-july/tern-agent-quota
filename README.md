@@ -10,7 +10,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 ![Tern plugin](https://img.shields.io/badge/Tern-plugin-8A2BE2)
 ![Luau](https://img.shields.io/badge/Luau-00A2FF)
 
-[Features](#-features) · [Install](#-install) · [Supported sources](#-supported-sources) · [Privacy](#-what-it-reads-and-sends) · [Configuration](#-configuration)
+[Features](#-features) · [Install](#-install) · [Connecting sources](#-connecting-sources) · [Privacy](#-what-it-reads-and-sends) · [Keys](#-where-keys-come-from-and-what-is-stored) · [Configuration](#%EF%B8%8F-configuration) · [Disclaimer](#%EF%B8%8F-disclaimer) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -18,9 +18,10 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 
 ## ✨ Features
 
-- 🔍 **Auto-detection**: subscriptions and API keys found on your machine show up by themselves; nothing is polled for the rest.
+- 🔌 **Opt-in sources**: nothing of a subscription or an API credit provider is read, run or sent until you connect it. The hover card lists the logins and API keys found on this machine (by checking that their files exist or that a key name is set) and connects one with two clicks, after saying what it will read, run and send, and where.
 - 📊 **Gauges at a glance**: usage per window, reset countdown, and a tick for how much of the window has elapsed.
 - 📌 **Pick what the bar shows**: one subscription and one API balance, chosen with a click in the hover card.
+- 🕰️ **Honest numbers**: values older than 20 minutes show their age and are dimmed; a reload shows the last numbers instead of asking every vendor again.
 - 🔁 **Used / Left** switch and one-click refresh.
 - 🌗 Light and dark themes.
 - 🧩 **Extensible**: add your own balance API in `config.json`.
@@ -38,9 +39,19 @@ git clone https://github.com/ohmy-july/tern-agent-quota
 tern plugin link ./tern-agent-quota
 ```
 
-Then open the command palette → **Edit widgets…** and add **Agent quota**.
+Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**.
+
+You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking (handy for dotfiles):
+
+```json
+{ "enable": ["claude", "codex", "copilot", "openrouter"] }
+```
+
+API credit providers (OpenGateway, OpenRouter, and any you add in `config.json`) are connected the same way: a key you have set is sent only after you connect its provider.
 
 > [!NOTE]
+> Upgrading from 0.1.0? Subscriptions, API credit providers and the login-shell capture are now off until connected. See the [Changelog](CHANGELOG.md).
+>
 > Provider logos are not included in this repository (see [Logos](#-logos)).
 
 ## 🔌 Supported sources
@@ -56,55 +67,141 @@ Then open the command palette → **Edit widgets…** and add **Agent quota**.
 | Z.ai GLM Coding Plan | |
 | MiniMax Coding/Token Plan | |
 
-> [!IMPORTANT]
-> These rely on each tool's own usage endpoints, several of them undocumented, so any of them may stop working without notice. Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only. This project is not affiliated with any of these companies; check that each service's terms allow this use.
+Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only. See also the [Disclaimer](#%EF%B8%8F-disclaimer).
+
+## 🔗 Connecting sources
+
+**First run.** With nothing connected, the hover card (and the **Agent quota** block) is the Sources list, in two groups, *Subscriptions* and *API credit* (with the login shell, which finds keys): one row per source found on this machine, with its state and a button. A source that is not found is not listed (see the table below for what each one needs); with none found, the list says *No logins or API keys detected*.
+
+**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Available* (the login shell), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *No subscription on this login*, *Credit unavailable*, *No login found* / *No API key found*, or *Error: …*.
+
+**Connect** shows, under the row, what that source reads, runs and where it sends it (for an API key: the variable it was found in, never its value, and the host it goes to, e.g. *Sends your OPENROUTER_API_KEY to openrouter.ai every 5 min*), with **Confirm** and **Cancel**. Only **Confirm** turns it on, and only while that Connect is waiting (at most 60 seconds, one source at a time; a reload cancels it). The list stays open so you see *Checking…* turn into numbers or a reason.
+
+**After connecting,** the card is the usual one (numbers first) with one more row at the bottom: *Sources · N connected* (and *· M new* when a found source is not connected yet) with **Manage**, which opens the list again; **Done** closes it. A connected source that has no numbers yet (checking, no subscription, an expired login) keeps a one-line row in the card, so it never just disappears. The bar picks a subscription by itself only once it has shown numbers.
+
+**Disconnect** turns a source off at once (no confirmation: it only stops things, and connecting again is two clicks). Its timer stops, a Codex process it started is stopped, a late answer is dropped, and its saved numbers, graph history, bar pick and "has answered before" mark are deleted. It stays off across reloads, also when `config.json` lists it in `enable`; **Connect** again undoes that.
+
+**What turns a source on:** (`enable` in config.json, or a confirmed Connect) minus Disconnect minus `disable` in config.json. `disable` always wins, buttons included. A Connect of a provider from `config.json` is tied to the host of its `url`: when the host changes, the provider is off until you connect it again (`enable` needs no new click: the config is the consent). If any existing `config.json` cannot be parsed, is not a JSON object, has an `enable`/`disable` that is not a list of strings, an unknown id (known: the built-in subscriptions and credit providers, `shell`, and the `providers[].id` of the config files) or a non-boolean `shell_env`, every source, API credit included, and the login shell are off whatever was clicked, and the card says so.
+
+<details>
+<summary><b>Why isn't a source listed? (what each one needs to be found)</b></summary>
+
+Before a source is connected only these checks run: whether a file exists, and for API-key sources whether a key with one of its names is set in the places below (the shell files are read for the names; the value is neither kept nor shown). Nothing is run and nothing is sent.
+
+| Source | Listed when | Searched |
+| - | - | - |
+| Claude | `~/.claude/.credentials.json` exists, or a `claude` binary is found | binaries: see *Binaries* below |
+| Antigravity | an `agy` binary is found | binaries |
+| Codex | a `codex` binary is found and `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) exists | binaries |
+| Copilot | `~/.config/github-copilot/apps.json` or `hosts.json`, or `~/.config/gh/hosts.yml` exists | — |
+| Gemini | `~/.gemini/oauth_creds.json` exists | — |
+| Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`, not the login shell) |
+| Z.ai | `ZAI_API_KEY` or `Z_AI_API_KEY` is set | as Kimi (kv `zai_api_key`) |
+| MiniMax | `MINIMAX_CODE_API_KEY`, `MINIMAX_CODING_API_KEY` or `MINIMAX_API_KEY` is set | as Kimi (kv `minimax_api_key`) |
+| OpenGateway | `OPENGATEWAY_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `opengateway_api_key` |
+| OpenRouter | `OPENROUTER_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `openrouter_api_key`) |
+| a config provider | one of its `env` names is set, or it has a `key_command` (*Configured (key command)*) | as OpenGateway (kv `<id>_api_key`) |
+| Login shell | always (not on Windows) | — |
+
+*Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). A Claude Code whose login lives only in the macOS Keychain and whose `claude` binary is elsewhere is not listed: add `"claude"` to `enable`.
+
+</details>
 
 ## 🔐 What it reads and sends
 
-Everything runs on your machine. To show usage, the plugin:
+Everything runs on your machine. Per source, once connected (subscriptions, the login shell, then API credit providers):
 
-- reads the logins of Claude Code, GitHub Copilot / GitHub CLI (including the macOS Keychain) and Gemini CLI, and the API keys of the other sources, and sends each only to that vendor (a custom provider's key goes to the URL you configure);
-- runs `agy` and `codex app-server` when those tools are installed;
-- looks for API keys in your environment and shell files, and runs your login shell in the background when a credit-provider key is still missing (after loading and on *Refresh*).
+| Source | Reads | Runs | Sends to (as) |
+| - | - | - | - |
+| Claude | `~/.claude/.credentials.json`, else the `Claude Code-credentials` item of the macOS login Keychain (`security … -w`; to find a login with no file or binary, `security` without `-w`, which prints no secret) | `security` | `api.anthropic.com/api/oauth/usage`, every 5 min |
+| Antigravity | what `agy` prints | `agy --print /usage --output-format text`, every 5 min | nothing (agy itself talks to Google) |
+| Codex | what the app-server answers (the plugin never reads `~/.codex/auth.json`) | `codex app-server`, every 5 min, stopped after the answer. The CLI uses and **may renew its own login and writes its usual state under `~/.codex`** | nothing (the CLI talks to OpenAI) |
+| Copilot | `oauth_token` from `~/.config/github-copilot/apps.json` / `hosts.json`; else `~/.config/gh/hosts.yml`, else what `gh auth token --hostname github.com` prints (gh may refresh a near-expiry token of its own) | `gh auth token` (only when hosts.yml has a user but no token) | `api.github.com/copilot_internal/user`, identifying as **VS Code Copilot Chat** |
+| Gemini | `~/.gemini/oauth_creds.json` (`access_token`) | — | `cloudcode-pa.googleapis.com` (`loadCodeAssist`, `retrieveUserQuota`), identifying as **Gemini CLI** |
+| Kimi / Z.ai / MiniMax | your API key ([key sources](#-where-keys-come-from-and-what-is-stored)) | its `key_command`, if you set one | `api.kimi.com`, `api.z.ai`, `api.minimax.io` |
+| Login shell | the provider key variables it exports | `$SHELL -l -i` (with `TERN_ENV_CAPTURE=1`), after load and on *Refresh*, at most every 10 minutes across reloads | nothing |
+| OpenGateway | your key | its `key_command`, if set | `apis.opengateway.ai/v1/credits`, every 2 min |
+| OpenRouter | your key | its `key_command`, if set | `openrouter.ai/api/v1/credits`, then `/api/v1/key`, every 5 min |
+| a config provider | your key | its `key_command`, if set | the `url` you configured (host shown when connecting), every 5 min |
 
-Turn any subscription off with `"disable"` in [`config.json`](#-configuration), and the login-shell capture with `"shell_env": false`.
+Tokens and keys go only in request headers to the hosts above. They are never logged, shown, or written to disk by the plugin (see the next section for what is written). A login owned by another tool is only read; the plugin never writes or refreshes it (Codex's and gh's own renewals above are those tools' doing).
+
+## 🔑 Where keys come from and what is stored
+
+**Where an API key is read from** (connected credit providers and Kimi / Z.ai / MiniMax), first hit wins:
+
+| Order | Source | Notes |
+| - | - | - |
+| 1 | `key_command` in config.json | a command you name (e.g. 1Password, `pass`); its first word of output. Runs only once its source is connected, then at most every 10 minutes across reloads, and on *Refresh*. |
+| 2 | Tern's own environment | a Tern started from the Dock has few variables |
+| 3 | the login shell's exports | only when the `shell` source is connected (or `"shell_env": true`); comes before the shell files because it is what your startup files really export |
+| 4 | shell files: `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc` | `export NAME=value` / `NAME=value` lines with a literal value. A value the shell would expand (`$VAR`, `${…}`, `$(…)`, backticks; bare or in double quotes) is skipped; inside single quotes it is literal. A symlinked file is skipped. |
+| 5 | plugin kv `<id>_api_key` (e.g. `openrouter_api_key`) | **plain text** in Tern's plugin data folder. The plugin only reads it; you set it. |
+| 6 | `key_files` in config.json | same line format, e.g. a `.env` file |
+
+Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files, the Keychain or `gh` as listed above.
+
+**What the plugin writes** (plugin kv, a plain JSON file in Tern's data folder; `config.json` is only read):
+
+| kv key | Holds |
+| - | - |
+| `connected`, `disconnected` | the source ids you confirmed or disconnected (written only by those buttons); for a config provider, the host its Connect was for |
+| `claude_last` | Claude's last percentages and reset times |
+| `polls` | per source: when it was last asked, when it is next due, and its last numbers (percentages, reset times, balances); for the login-shell and `key_command` runs only a time and what was run (the variable names asked, or the command's arguments from your config) |
+| `history` | the graph's points (one percentage per poll, 120 per source) |
+| `sub_seen` | which sources have shown numbers here |
+| `copilot_gh_none` | the GitHub CLI user plus a checksum of `hosts.yml` without its token lines, after Copilot said "no Copilot" for it |
+| `pin_sub`, `pin_api`, `display` | your bar picks and the Used / Left choice |
+
+No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) is only available to a plugin's window half, while all reading and polling here happens in the host half (where your panes run), so keys are not stored at all, only looked up. Older versions' `disable_last` and `copilot_gh_keychain_failed` keys are deleted at load.
 
 ## 🧱 Widgets and views
 
 | Widget | Shows |
 | - | - |
-| `agent-quota/agents` — *Agent quota* | Every detected source in one widget; the hover card lists them all (also config providers). |
+| `agent-quota/agents` — *Agent quota* | Every connected source in one widget; the hover card lists them all (also config providers) and holds the Sources list. |
 | `agent-quota/claude` — *Claude quota* | Claude 5h/7d usage. |
 | `agent-quota/agy` — *Antigravity (agy) quota* | agy pools. |
 | `agent-quota/codex`, `/copilot`, `/gemini`, `/kimi`, `/zai`, `/minimax` — *… quota* | That subscription's windows. |
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
+A subscription widget reads `Not connected` until you connect it, then `Not detected` while its login or key is missing and `No usage yet` until it has numbers; a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
+
 <details>
 <summary><b>How the block, hover card and bar behave</b></summary>
 
-The **Agent quota** block (palette) shows one card per source with a meter for each window; `r` refreshes, and Tab or the *Used / Left* control switches the display. Claude also lists the server's per-model weekly limits (e.g. Fable). The hover cards show a gauge per window with its name and percentage above the left end, the reset countdown above the right end and a tick for how much of the window has elapsed, scroll when taller than the window (Tern keeps 32 rows per card; past that a `+N more` row points to the block); their header has a *Used* | *Left* switch and a refresh (round arrow) button. Cards only accept text rows, so `host.luau` encodes the gauge in each row's tone and `styles.css` draws it.
+The **Agent quota** block (palette) shows one card per source with a meter for each window, then the Sources card with the same buttons and the same Connect → Confirm step (first, when nothing is connected); `r` refreshes, and Tab or the *Used / Left* control switches the display. Claude also lists the server's per-model weekly limits. The hover cards show a gauge per window with its name and percentage above the left end, the reset countdown above the right end and a tick for how much of the window has elapsed, scroll when taller than the window (Tern keeps 32 rows per card; past that a `+N more` row points to the block); their header has a *Used* | *Left* switch and a refresh (round arrow) button. Cards only accept text rows, so `host.luau` encodes the gauge in each row's tone and `styles.css` draws it.
 
-The quota widgets offer the `bar`, `ring`, `graph` (one point per poll, up to 120) and `text` styles. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo), however many providers are connected; its gauge follows that subscription. In its hover card, click anywhere in a subscription's section or on a provider's credit row to show that one; the checked rows are the current picks, remembered per machine. Until you pick, Claude (else agy, else the first other subscription found) and the first provider with money left are shown. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first, so each stays selectable; only beyond that are rows cut (`+N more`).
+The quota widgets offer the `bar`, `ring`, `graph` (one point per poll, up to 120) and `text` styles. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo); its gauge follows that subscription. In its hover card, click anywhere in a subscription's section or on a provider's credit row to show that one; the checked rows are the current picks, remembered per machine. Until you pick, the first subscription that has shown numbers (Claude, else agy, else the others in order) and the first provider with money left are shown. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first, so each stays selectable.
+
+**Old numbers.** Numbers older than 20 minutes (above every poll interval and its backoff ceiling of 15 minutes) show their age: `stale · 2h ago` on the card section, which is dimmed, `Last updated 2h ago.` in the block, `41% (2h ago)` in the bar, dimmed. Older than 24 hours the bar shows `stale` in their place.
+
+**Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now (a source backing off after a rate limit is left alone).
 
 </details>
 
 ## 🎨 Logos
 
-Provider logos are **not included in this repository**: they are other companies' artwork and trademarks. `styles.css` looks for them at `icons/claude.svg`, `icons/antigravity.svg`, `icons/openrouter.svg`, `icons/opengateway-{light,dark}.svg` and `icons/providers/<id>.svg` (plus `-dark.svg` tints); put your own copies there. Without them those logos stay blank, including the Claude logo in the widget bar; everything else works. The gauge and refresh icons are part of the repository. A custom provider gets the logo matching its `id`, or the one named by an optional `logo` field (e.g. `"logo": "deepseek"`); without a match it keeps the generic icon.
+Provider logos are **not included in this repository**: they are other companies' artwork and trademarks. Put your own copies at `icons/claude.svg`, `icons/antigravity.svg`, `icons/openrouter.svg`, `icons/opengateway-{light,dark}.svg` and `icons/providers/<id>.svg` (plus `-dark.svg` tints). `window.luau` adds a style rule only for the logo files present, at load (reload the plugin after adding some). Without them Tern's own icons show (the bar, the OpenGateway widget, the block) and card rows simply have no logo. The gauge and refresh icons are part of the repository and inlined in `styles.css`. A custom provider gets the logo matching its `id`, or the one named by an optional `logo` field (e.g. `"logo": "deepseek"`); without a match it keeps the generic icon. Logos come from the local plugin folder, so a window attached to a remote host shows Tern's icons for that host's plugin.
 
 ## ⚙️ Configuration
 
 <details>
 <summary><b>config.json (optional)</b></summary>
 
-`config.json`, JSON, looked up in this order (the first one found is used):
+`config.json`, JSON, in either or both of:
 
 1. the plugin's data directory — on macOS `~/Library/Application Support/Tern/plugin-data/agent-quota/config.json` (kept across reinstalls);
 2. the plugin directory itself (handy for a `tern plugin link`ed checkout).
 
+`enable` and `disable` of both files are merged; for every other setting the first file found is used.
+
 ```json
 {
+	"enable": ["claude", "codex", "copilot"],
+	"disable": ["agy"],
+	"shell_env": false,
 	"key_files": ["~/.config/llm-keys.env"],
 	"key_command": { "opengateway": ["/opt/homebrew/bin/op", "read", "op://Private/OpenGateway/key"] },
 	"extra_env": { "openrouter": ["OPENROUTER_MANAGEMENT_KEY"] },
@@ -120,72 +217,63 @@ Provider logos are **not included in this repository**: they are other companies
 }
 ```
 
-- `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`.
-- `shell_env` — `false` stops the login shell capture.
-- `disable` — subscription source ids to turn off: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax` (e.g. `["agy"]`: `agy` is never run). A source that is off is not looked for at all: no credential file or Keychain read, no process, no key search, no request.
+- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `opengateway`, `openrouter`, or a `providers[].id`. Case does not matter. A Disconnect in the card still wins.
+- `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
+- `shell_env` — `true` turns the login-shell capture on (like connecting *Login shell*), `false` keeps it off even against a click. Default: off.
+- `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/`.
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
-- `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget):
+- `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
   - `id` (letters, digits, `_`, `-`; not a built-in id), `name`, optional `logo` (a file name in `icons/providers/`);
   - `env` — key variable names (looked up like the built-in ones);
-  - `url` — `https://` (or `http://localhost` / `http://127.0.0.1`), fetched with `GET` every 5 minutes;
+  - `url` — `https://`, or `http://localhost` / `http://127.0.0.1` (any port); no user info (`user@host`). Fetched with `GET` every 5 minutes;
   - `balance` — dot path to the remaining balance in the JSON response (`data.balance`; numeric segments index arrays from 1), or `total` and `used` paths and the balance is `total − used`;
   - `header` (default `Authorization`) and `scheme` (default `Bearer`; `""` sends the bare key).
 
-Changes are picked up at the next detection pass (within 3 minutes); invalid entries are skipped with a one-time warning in Tern's log.
+> [!WARNING]
+> Tern follows redirects (up to 10) and drops only an `Authorization` header when it does. A custom `header` such as `X-API-Key` is sent again to wherever the endpoint redirects, and the plugin cannot turn redirects off. Use a custom header only with an endpoint you trust not to redirect elsewhere.
+
+A provider whose `id` is one of the subscription ids keeps working as a credit provider; that subscription is then off (logged once).
+
+Changes are picked up at the next detection pass (within 3 minutes) or on *Refresh*; invalid entries are skipped with a one-time warning in Tern's log.
 
 </details>
 
 ## 📚 Reference
 
 <details>
-<summary><b>Detection and key lookup</b></summary>
+<summary><b>Detection</b></summary>
 
-Detection re-runs every 3 minutes (no reload needed). An undetected source is not polled and has no row; its own widget shows `not detected`; with nothing detected the combined widget shows `no agents detected`.
+Detection re-runs every 3 minutes (no reload needed), and on *Refresh* (the card's round arrow, the block's `r`), so a CLI installed or signed in a moment ago appears; the 3-minute timer is not duplicated. A connected source that is not found is not polled. Before connecting, see [what each source needs](#-connecting-sources).
 
-- **Claude** — `~/.claude/.credentials.json` exists, or a `claude` binary is found (see *Binaries*), or (macOS) the login Keychain has a `Claude Code-credentials` item. The OAuth token is read from the file first, then the Keychain, and sent only to `api.anthropic.com`.
-- **agy** — an `agy` binary is found.
-- **Subscriptions** — see the table under *Subscriptions: credentials and endpoints*: a CLI login file (only checked for existence at detection time), or an API key found the same way as the credit keys below. A login whose account has no such subscription (e.g. `gh` signed in without Copilot, an API-key Codex login) shows nothing.
-- **Credit providers** — an API key is found, looking in this order and taking the first hit:
-  1. Tern's own process environment (`OPENGATEWAY_API_KEY`, `OPENROUTER_API_KEY`, …);
-  2. `export NAME=value` (or `NAME=value`) lines in `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc` — literal values only; values using `$(…)` or backticks are skipped because they cannot be evaluated;
-  3. the plugin kv entry `<provider id>_api_key` (e.g. `opengateway_api_key`);
-  4. the extra key files listed in the config file (same line format, e.g. a `.env` file);
-  5. what your login shell exports. For keys the sources above miss, the plugin runs `$SHELL -l -i` in the background (the capture Tern itself uses, with `TERN_ENV_CAPTURE=1` set), so values computed by your startup files (`export X="$(…)"`, `source ~/.secrets`) are found without any configuration. It keeps only the provider key names, runs once after the plugin loads and again on *Refresh* (or when the set of names changes), and is not available on Windows. `"shell_env": false` turns it off.
-
-A `key_command` entry in the config file overrides all of these for one provider.
-
-*Refresh* (the card's round arrow, the block's `r`) also runs a detection pass, so a CLI installed or signed in a moment ago appears on the next refresh; the 3-minute detection timer is not duplicated.
-
-*Binaries* are looked up in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH`.
-
-Keys are only sent to their provider's balance endpoint; they are never logged or shown.
+- **Claude** (connected) — the credentials file or the `claude` binary; otherwise on macOS, `security find-generic-password -s "Claude Code-credentials"` (no `-w`). The token comes from the file first, then the Keychain.
+- **Credit providers** (connected) — an API key is found ([order](#-where-keys-come-from-and-what-is-stored)).
 
 ### Limits of Tern's host environment
 
-The plugin runs in Tern's daemon, which may not have your shell's environment (started from the Dock or as a login item). That is what the shell capture and `key_command` are for. A key that only appears after you answer a prompt needs `key_command` or `key_files`. Tern's file API refuses symlinks when reading with a size cap, so a symlinked `~/.zshrc` (e.g. managed by stow) is skipped as a text source; the shell capture still reads it.
+The plugin runs in Tern's daemon, which may not have your shell's environment (started from the Dock or as a login item). The login-shell capture and `key_command` are for that. Processes the plugin starts get the PATH Tern builds from your login shell; a Node CLI installed with a version manager the shell does not set up for non-interactive use may still miss `node`. A key that only appears after you answer a prompt needs `key_command` or `key_files`.
 
 </details>
 
 <details>
 <summary><b>Subscriptions: credentials and endpoints</b></summary>
 
-Each one is an entry in `SUB_PROVIDERS` in `host.luau` (id, name, logo, detection, fetch, parser); polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`) and the graph history are generic. The plugin itself only reads credentials belonging to another tool, never writes or refreshes them: when such a token has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again. Codex is the exception in effect, not in the plugin: its numbers come from running the Codex CLI (`codex app-server`), and the CLI may renew its own token and writes its usual state (sessions, logs, databases) under `~/.codex` while it runs. Tokens the plugin reads are sent only to the fixed vendor host below, in request headers, and are never logged or shown.
+Each one is an entry in `SUB_PROVIDERS` in `host.luau` (id, name, logo, detection, fetch, parser), plus a line in the Sources list (`sources.list`) saying what Connect does; polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`) and the graph history are generic. When a login has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again; after a first success the earlier numbers stay, marked.
 
-A source shows up only once it has answered with numbers; until then an expired login, a rejected key or an error keeps it hidden and out of the bar. After a first success (remembered across reloads in the plugin kv `sub_seen`), an expired login shows *Login expired* and a failed refresh keeps the earlier numbers marked *Refresh failed*. Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT login) hides it, "failed to fetch" is a passing failure (a 401 inside it means *Login expired*). An answer that normally means "no subscription" (Copilot 403/404, a non-zero MiniMax status) counts as a failure for a source that has answered before. When Copilot answers "no Copilot" to the GitHub CLI's token, the plugin remembers that (the user name and a checksum of `hosts.yml` without its token lines, in kv `copilot_gh_none`) and does not read gh's Keychain item or send that token again until *Refresh* or a change to `hosts.yml`; an editor-plugin token rejected with 401 falls back to the GitHub CLI's.
+Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT login) means *No subscription on this login*, "failed to fetch" is a passing failure (a 401 inside it means *Login expired*). An answer that normally means "no subscription" (Copilot 403/404, a non-zero MiniMax status) counts as a failure for a source that has answered before. When Copilot answers "no Copilot" to the GitHub CLI's token, the plugin remembers that (kv `copilot_gh_none`) and does not ask gh or send that token again until *Refresh* or a change to `hosts.yml`. When `gh auth token` fails (not signed in, timed out), gh is not asked again until *Refresh*; earlier numbers stay. An editor-plugin token rejected with 401 falls back to the GitHub CLI's.
 
-| Source | Detected when | Credential | Asks |
-| - | - | - | - |
-| Codex | a `codex` binary and `$CODEX_HOME/auth.json` (default `~/.codex`) exist | none read by the plugin: it runs `codex app-server` (stdio JSON-RPC: `initialize`, `account/rateLimits/read`), which uses — and may refresh — the CLI's own login and writes its state under `~/.codex`; the plugin stops it after the answer (20 s limit; also stopped on unload) | the Codex CLI, which calls OpenAI |
-| GitHub Copilot | `~/.config/github-copilot/apps.json` or `hosts.json` (Copilot editor plugins), or `~/.config/gh/hosts.yml` (GitHub CLI) exists | `oauth_token` from those files, else gh's Keychain item `gh:github.com` (macOS) | `GET https://api.github.com/copilot_internal/user` |
-| Gemini CLI | `~/.gemini/oauth_creds.json` exists | its `access_token` while unexpired (Gemini CLI renews it while it runs; the plugin keeps the last numbers meanwhile) | `POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`, `…:retrieveUserQuota` |
-| Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` | that key | `GET https://api.kimi.com/coding/v1/usages` |
-| Z.ai GLM Coding Plan | `ZAI_API_KEY` or `Z_AI_API_KEY` | that key | `GET https://api.z.ai/api/monitor/usage/quota/limit` |
-| MiniMax Coding/Token Plan | `MINIMAX_CODE_API_KEY`, `MINIMAX_CODING_API_KEY` or `MINIMAX_API_KEY` | that key | `GET https://api.minimax.io/v1/token_plan/remains` |
+| Source | Credential | Asks |
+| - | - | - |
+| Codex | none read by the plugin: `codex app-server` (stdio JSON-RPC: `initialize`, `account/rateLimits/read`) uses the CLI's own login; stopped after the answer (20 s limit; also on unload and Disconnect) | the Codex CLI, which calls OpenAI |
+| GitHub Copilot | `oauth_token` from the editor plugins' files, else gh's `hosts.yml`, else `gh auth token --hostname github.com` | `GET https://api.github.com/copilot_internal/user` |
+| Gemini CLI | `access_token` while unexpired (Gemini CLI renews it while it runs) | `POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`, `…:retrieveUserQuota` |
+| Kimi Code | the API key | `GET https://api.kimi.com/coding/v1/usages` |
+| Z.ai GLM Coding Plan | the API key | `GET https://api.z.ai/api/monitor/usage/quota/limit` |
+| MiniMax Coding/Token Plan | the API key | `GET https://api.minimax.io/v1/token_plan/remains` |
 
-The API-key sources use the same key sources, `key_command`, `extra_env` and plugin kv entry (`kimi_api_key`, `zai_api_key`, `minimax_api_key`) as the credit providers, but the variable names are tried in the listed order across all sources (a `MINIMAX_CODE_API_KEY` in `~/.zshrc` beats a `MINIMAX_API_KEY` in Tern's environment); a missing subscription key does not start the login-shell capture by itself, though the capture includes these names when it runs. A custom balance provider in `providers` whose `id` is one of the subscription ids (`codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`) keeps working; that built-in subscription is then off (logged once), so the provider's `key_command`, `extra_env` and kv key never reach the subscription's vendor. Window labels come from the reported window length (`300` minutes → `5h`, `10080` → `7d`, `43200` → `30d`); Codex accounts with several rate-limit buckets prefix each window with the bucket's name. Codex shows the error tone when it reports that ordinary usage is not allowed.
+For the API-key sources the variable names are tried in the listed order across all key sources (a `MINIMAX_CODE_API_KEY` in `~/.zshrc` beats a `MINIMAX_API_KEY` in Tern's environment). Window labels come from the reported window length (`300` minutes → `5h`, `10080` → `7d`, `43200` → `30d`); Codex accounts with several rate-limit buckets prefix each window with the bucket's name. Codex shows the error tone when it reports that ordinary usage is not allowed.
 
-Not supported: **Cursor** (its login token lives in Cursor's live SQLite state database, which the reference implementation reads only through a private copy, and the reference implementations disagree on the usage endpoint), the **Kimi Code CLI** login (reusing it requires creating a device-id file in Kimi's directory; use a Kimi Code API key), and the China-region hosts of Kimi, Z.ai/BigModel and MiniMax. Methods were taken from [oh-my-pi `packages/ai/src/usage`](https://github.com/can1357/oh-my-pi/tree/main/packages/ai/src/usage), [CodexBar `docs/`](https://github.com/steipete/CodexBar/tree/main/docs) and [Quotio](https://github.com/nguyenphutrong/quotio) (`apps/cli/src/providers/catalog`).
+Not supported: **Cursor** (its login token lives in Cursor's live SQLite state database, and the reference implementations disagree on the usage endpoint), the **Kimi Code CLI** login (reusing it requires creating a device-id file in Kimi's directory; use a Kimi Code API key), and the China-region hosts of Kimi, Z.ai/BigModel and MiniMax. Methods were taken from [oh-my-pi `packages/ai/src/usage`](https://github.com/can1357/oh-my-pi/tree/main/packages/ai/src/usage), [CodexBar `docs/`](https://github.com/steipete/CodexBar/tree/main/docs) and [Quotio](https://github.com/nguyenphutrong/quotio) (`apps/cli/src/providers/catalog`).
 
 </details>
 
@@ -197,9 +285,9 @@ Not supported: **Cursor** (its login token lives in Cursor's live SQLite state d
 | OpenGateway | `OPENGATEWAY_API_KEY` | `GET https://apis.opengateway.ai/v1/credits` | balance, key status, spending limit (polled every 2 min) |
 | OpenRouter | `OPENROUTER_API_KEY` | `GET https://openrouter.ai/api/v1/credits`, then `GET https://openrouter.ai/api/v1/key` | see below (polled every 5 min) |
 
-**OpenRouter.** [`/credits`](https://openrouter.ai/docs/api-reference/get-credits) returns the account's `total_credits` and `total_usage`; the plugin shows `total_credits − total_usage` as the balance. That endpoint requires a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). With an ordinary inference key it answers 401/403 and the plugin falls back to [`/key`](https://openrouter.ai/docs/api-reference/limits), which describes only that key: if the key has a credit limit, `limit_remaining` is shown as the balance (`· key limit`); otherwise only the key's all-time `usage` is shown (`$x used · key has no limit`). To see the account balance, put a management key in a variable of your choice and add it via `extra_env` (below).
+**OpenRouter.** [`/credits`](https://openrouter.ai/docs/api-reference/get-credits) returns the account's `total_credits` and `total_usage`; the plugin shows `total_credits − total_usage` as the balance. That endpoint requires a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys). With an ordinary inference key it answers 401/403 and the plugin falls back to [`/key`](https://openrouter.ai/docs/api-reference/limits), which describes only that key: if the key has a credit limit, `limit_remaining` is shown as the balance (`· key limit`); otherwise only the key's all-time `usage` is shown (`$x used · key has no limit`). To see the account balance, put a management key in a variable of your choice and add it via `extra_env`.
 
-Errors are logged once per distinct problem (Tern log, `WARN`), not on every poll. HTTP 429, 5xx and network errors double the poll interval up to 15 minutes (honouring a numeric `Retry-After`); a success resets it. A 401/403 marks the provider `credit unavailable` until the key changes or works again.
+Errors are logged once per distinct problem (Tern log, `WARN`), not on every poll. HTTP 429, 5xx and network errors double the poll interval up to 15 minutes (honouring a numeric `Retry-After`); a success resets it. A 401/403 shows `Credit unavailable` until the key changes or works again.
 
 ### Not supported yet (no documented balance API)
 
@@ -220,6 +308,15 @@ In `host.luau`, section *Credit providers (registry)*:
 Detection, polling, backoff, error de-duplication and rendering are shared. Only add providers whose balance endpoint is publicly documented.
 
 </details>
+
+## ⚠️ Disclaimer
+
+- This is an unofficial, community project. It is not affiliated with, endorsed by, or sponsored by Tern, Anthropic, Google, OpenAI, GitHub, or any other provider mentioned here. All product names and trademarks belong to their owners.
+- Several sources are read through undocumented endpoints or by reusing another tool's login. They can change or break at any time.
+- Using them may be restricted by a provider's terms of service, and could lead to rate limits or account restrictions. Check the terms yourself before enabling a source.
+- Numbers shown may be delayed or wrong. Rely on the provider's own dashboard for billing and limits.
+- The code in this repository was written entirely by LLMs (AI coding agents) under human direction, and its reviews were done by LLMs too. Read it before you run it.
+- The software is provided "as is", without warranty of any kind. Use it at your own risk.
 
 ## 📄 License
 

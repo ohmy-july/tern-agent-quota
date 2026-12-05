@@ -4783,7 +4783,7 @@ sources.block = function(connected: number): Node
 			table.insert(lines, ui.node("row", { key = "r" .. tostring(i), gap = "sm", align = "center" }, kids))
 		end
 	end
-	local head = if connected == 0 then "Connect your subscriptions" else "Sources"
+	local head = if connected == 0 then "Connect your sources" else "Sources"
 	return source_card("sources", "gauge", head, string.format("%d connected", connected), lines, nil)
 end
 
