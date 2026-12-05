@@ -224,7 +224,7 @@ Provider logos are **not included in this repository**: they are other companies
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/`.
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
 - `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
-  - `id` (letters, digits, `_`, `-`; not a built-in id), `name`, optional `logo` (a file name in `icons/providers/`);
+  - `id` (letters, digits, `_`, `-`, at most 58 characters; not a built-in id), `name`, optional `logo` (a file name in `icons/providers/`);
   - `env` — key variable names (looked up like the built-in ones);
   - `url` — `https://`, or `http://localhost` / `http://127.0.0.1` (any port); no user info (`user@host`). Fetched with `GET` every 5 minutes;
   - `balance` — dot path to the remaining balance in the JSON response (`data.balance`; numeric segments index arrays from 1), or `total` and `used` paths and the balance is `total − used`;

@@ -1096,8 +1096,9 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		return nil, "providers entry is not an object"
 	end
 	local id = e.id
-	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") then
-		return nil, "provider id must match [A-Za-z0-9_-]+"
+	-- At most 58 characters: the Sources list's row ids (`ask:<id>`) may be 64.
+	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") or #id > 58 then
+		return nil, "provider id must match [A-Za-z0-9_-]+ (at most 58 characters)"
 	end
 	if RESERVED_IDS[id] then
 		return nil, "provider id '" .. id .. "' is reserved"
@@ -1153,7 +1154,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	return {
 		id = id,
 		logo = if known then logo else nil,
-		name = if type(e.name) == "string" and e.name ~= "" then e.name else id,
+		name = if type(e.name) == "string" and e.name ~= "" then string.sub(e.name, 1, 60) else id,
 		icon = if known then "provider-" .. logo else "sparkle",
 		env = env,
 		endpoints = { { url = url, parse = parse } },
@@ -1249,7 +1250,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 				else
 					for _, v in ipairs(list) do
 						local id = if type(v) == "string" then string.lower(trim(v)) else nil
-						if id and id ~= "shell" and known(id) then
+						if id and known(id) then
 							if field == "enable" then
 								on[id] = true
 							else
@@ -1280,7 +1281,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	for id, consent in pairs(connected) do
 		-- A config provider's Connect holds its url's host; another host (or a provider no longer configured) needs a
 		-- new Connect.
-		local custom = hosts[id] ~= nil and not gate.credit_ids[id] and not gate.ids[id]
+		local custom = hosts[id] ~= nil and not gate.credit_ids[id]
 		if known(id) and ((custom and consent == hosts[id]) or (not custom and consent == true)) then
 			on[id] = true
 		end
@@ -4034,6 +4035,11 @@ do
 		return if info.logo then " logo-" .. info.logo else ""
 	end
 
+	-- Card rows over 200 characters are dropped by Tern: an error message or a long line is cut instead.
+	local function clip(text: string): string
+		return if #text > 200 then string.sub(text, 1, 197) .. "…" else text
+	end
+
 	local function pending_for(id: string): boolean
 		local pd = gate.pending
 		return pd ~= nil and pd.id == id and now_epoch_ms() < pd.until_ms
@@ -4086,15 +4092,15 @@ do
 					end
 					table.insert(rows, {
 						id = "src:" .. info.id,
-						label = info.name,
-						text = text,
+						label = clip(info.name),
+						text = clip(text),
 						tone = "src" .. (if tone then " " .. tone else "") .. logo_word(info),
 						actions = if button then { button } else nil,
 					})
 					if pending_for(info.id) then
 						table.insert(rows, {
 							id = "ask:" .. info.id,
-							label = info.does,
+							label = clip(info.does),
 							text = " ",
 							tone = "src-ask",
 							actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
@@ -4131,7 +4137,7 @@ do
 		local function add(info: SourceInfo, shown: boolean)
 			if gate.on[info.id] and not shown then
 				local text, tone = connected_status(info.id)
-				table.insert(rows, { label = info.name, text = text, tone = "head " .. (tone or "muted") .. logo_word(info) })
+				table.insert(rows, { label = clip(info.name), text = clip(text), tone = "head " .. (tone or "muted") .. logo_word(info) })
 			end
 		end
 		for _, info in ipairs(sources.list) do
@@ -4514,7 +4520,7 @@ sources.act = function(row: string, act: string): boolean
 	local function save_clicks(id: string, connect: boolean)
 		local connected, disconnected = gate.clicks()
 		-- A config provider's consent holds the host its key goes to (see gate.scan).
-		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id] and not gate.ids[id]
+		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id]
 		connected[id] = if not connect then nil elseif custom then gate.hosts[id] else true
 		disconnected[id] = if connect then nil else true
 		pcall(tern.kv.set, "connected", connected)
