@@ -66,9 +66,9 @@ Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only. 
 
 ## 🔗 Connecting sources
 
-**First run.** With nothing connected, the hover card (and the **Agent quota** block) is the Sources list, in two groups, *Subscriptions* and *API credit* (with the login shell, which finds keys): one row per source found on this machine, with its state and a button. A source that is not found is not listed (see the table below for what each one needs); with none found, the list says *No logins or API keys detected*.
+**First run.** With nothing connected, the hover card (and the **Agent quota** block) is the Sources list, in two groups, *Subscriptions* and *API credit*: one row per source found on this machine, with its state and a button. A source that is not found is not listed (see the table below for what each one needs); with none found, the list says *No logins or API keys detected*.
 
-**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Available* (the login shell), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *No subscription on this login*, *Credit unavailable*, *No login found* / *No API key found*, or *Error: …*.
+**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *No subscription on this login*, *Credit unavailable*, *No login found* / *No API key found*, or *Error: …*.
 
 **Connect** shows, under the row, what that source reads, runs and where it sends it (for an API key: the variable it was found in, never its value, and the host it goes to, e.g. *Sends your OPENROUTER_API_KEY to openrouter.ai every 5 min*), with **Confirm** and **Cancel**. Only **Confirm** turns it on, and only while that Connect is waiting (at most 60 seconds, one source at a time; a reload cancels it). The list stays open so you see *Checking…* turn into numbers or a reason.
 
@@ -76,7 +76,7 @@ Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only. 
 
 **Disconnect** turns a source off at once (no confirmation: it only stops things, and connecting again is two clicks). Its timer stops, a Codex process it started is stopped, a late answer is dropped, and its saved numbers, graph history, bar pick and "has answered before" mark are deleted. It stays off across reloads, also when `config.json` lists it in `enable`; **Connect** again undoes that.
 
-**What turns a source on:** (`enable` in config.json, or a confirmed Connect) minus Disconnect minus `disable` in config.json. `disable` always wins, buttons included. A Connect of a provider from `config.json` is tied to the host of its `url`: when the host changes, the provider is off until you connect it again (`enable` needs no new click: the config is the consent). If any existing `config.json` cannot be parsed, is not a JSON object, has an `enable`/`disable` that is not a list of strings, an unknown id (known: the built-in subscriptions and credit providers, `shell`, and the `providers[].id` of the config files) or a non-boolean `shell_env`, every source, API credit included, and the login shell are off whatever was clicked, and the card says so.
+**What turns a source on:** (`enable` in config.json, or a confirmed Connect) minus Disconnect minus `disable` in config.json. `disable` always wins, buttons included. A Connect of a provider from `config.json` is tied to the host of its `url`: when the host changes, the provider is off until you connect it again (`enable` needs no new click: the config is the consent). If any existing `config.json` cannot be parsed, is not a JSON object, has an `enable`/`disable` that is not a list of strings or an unknown id (known: the built-in subscriptions and credit providers, and the `providers[].id` of the config files), every source, API credit included, is off whatever was clicked, and the card says so.
 
 <details>
 <summary><b>Why isn't a source listed? (what each one needs to be found)</b></summary>
@@ -90,13 +90,12 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Codex | a `codex` binary is found and `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) exists | binaries |
 | Copilot | `~/.config/github-copilot/apps.json` or `hosts.json`, or `~/.config/gh/hosts.yml` exists | — |
 | Gemini | `~/.gemini/oauth_creds.json` exists | — |
-| Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`, not the login shell) |
+| Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`) |
 | Z.ai | `ZAI_API_KEY` or `Z_AI_API_KEY` is set | as Kimi (kv `zai_api_key`) |
 | MiniMax | `MINIMAX_CODE_API_KEY`, `MINIMAX_CODING_API_KEY` or `MINIMAX_API_KEY` is set | as Kimi (kv `minimax_api_key`) |
 | OpenGateway | `OPENGATEWAY_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `opengateway_api_key` |
 | OpenRouter | `OPENROUTER_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `openrouter_api_key`) |
 | a config provider | one of its `env` names is set, or it has a `key_command` (*Configured (key command)*) | as OpenGateway (kv `<id>_api_key`) |
-| Login shell | always (not on Windows) | — |
 
 *Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). A Claude Code whose login lives only in the macOS Keychain and whose `claude` binary is elsewhere is not listed: add `"claude"` to `enable`.
 
@@ -104,7 +103,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 
 ## 🔐 What it reads and sends
 
-Everything runs on your machine. Per source, once connected (subscriptions, the login shell, then API credit providers):
+Everything runs on your machine. Per source, once connected (subscriptions, then API credit providers):
 
 | Source | Reads | Runs | Sends to (as) |
 | - | - | - | - |
@@ -114,7 +113,6 @@ Everything runs on your machine. Per source, once connected (subscriptions, the 
 | Copilot | `oauth_token` from `~/.config/github-copilot/apps.json` / `hosts.json`; else `~/.config/gh/hosts.yml`, else what `gh auth token --hostname github.com` prints (gh may refresh a near-expiry token of its own) | `gh auth token` (only when hosts.yml has a user but no token) | `api.github.com/copilot_internal/user`, identifying as **VS Code Copilot Chat** |
 | Gemini | `~/.gemini/oauth_creds.json` (`access_token`) | — | `cloudcode-pa.googleapis.com` (`loadCodeAssist`, `retrieveUserQuota`), identifying as **Gemini CLI** |
 | Kimi / Z.ai / MiniMax | your API key ([key sources](#-where-keys-come-from-and-what-is-stored)) | its `key_command`, if you set one | `api.kimi.com`, `api.z.ai`, `api.minimax.io` |
-| Login shell | the provider key variables it exports | `$SHELL -l -i` (with `TERN_ENV_CAPTURE=1`), after load and on *Refresh*, at most every 10 minutes across reloads | nothing |
 | OpenGateway | your key | its `key_command`, if set | `apis.opengateway.ai/v1/credits`, every 2 min |
 | OpenRouter | your key | its `key_command`, if set | `openrouter.ai/api/v1/credits`, then `/api/v1/key`, every 5 min |
 | a config provider | your key | its `key_command`, if set | the `url` you configured (host shown when connecting), every 5 min |
@@ -129,10 +127,9 @@ Tokens and keys go only in request headers to the hosts above. They are never lo
 | - | - | - |
 | 1 | `key_command` in config.json | a command you name (e.g. 1Password, `pass`); its first word of output. Runs only once its source is connected, then at most every 10 minutes across reloads, and on *Refresh*. |
 | 2 | Tern's own environment | a Tern started from the Dock has few variables |
-| 3 | the login shell's exports | only when the `shell` source is connected (or `"shell_env": true`); comes before the shell files because it is what your startup files really export |
-| 4 | shell files: `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc` | `export NAME=value` / `NAME=value` lines with a literal value. A value the shell would expand (`$VAR`, `${…}`, `$(…)`, backticks; bare or in double quotes) is skipped; inside single quotes it is literal. A symlinked file is skipped. |
-| 5 | plugin kv `<id>_api_key` (e.g. `openrouter_api_key`) | **plain text** in Tern's plugin data folder. The plugin only reads it; you set it. |
-| 6 | `key_files` in config.json | same line format, e.g. a `.env` file |
+| 3 | shell files: `~/.profile`, `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc` | `export NAME=value` / `NAME=value` lines with a literal value. A value the shell would expand (`$VAR`, `${…}`, `$(…)`, backticks; bare or in double quotes) is skipped; inside single quotes it is literal. A symlinked file is skipped. The files are only read, never run: for a key your startup files compute, use `key_command` or `key_files`. |
+| 4 | plugin kv `<id>_api_key` (e.g. `openrouter_api_key`) | **plain text** in Tern's plugin data folder. The plugin only reads it; you set it. |
+| 5 | `key_files` in config.json | same line format, e.g. a `.env` file |
 
 Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files, the Keychain or `gh` as listed above.
 
@@ -142,7 +139,7 @@ Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files,
 | - | - |
 | `connected`, `disconnected` | the source ids you confirmed or disconnected (written only by those buttons); for a config provider, the host its Connect was for |
 | `claude_last` | Claude's last percentages and reset times |
-| `polls` | per source: when it was last asked, when it is next due, and its last numbers (percentages, reset times, balances); for the login-shell and `key_command` runs only a time and what was run (the variable names asked, or the command's arguments from your config) |
+| `polls` | per source: when it was last asked, when it is next due, and its last numbers (percentages, reset times, balances); for `key_command` runs only a time and what was run (the command's arguments from your config) |
 | `history` | the graph's points (one percentage per poll, 120 per source) |
 | `sub_seen` | which sources have shown numbers here |
 | `copilot_gh_none` | the GitHub CLI user plus a checksum of `hosts.yml` without its token lines, after Copilot said "no Copilot" for it |
@@ -196,7 +193,6 @@ Provider logos are **not included in this repository**: they are other companies
 {
 	"enable": ["claude", "codex", "copilot"],
 	"disable": ["agy"],
-	"shell_env": false,
 	"key_files": ["~/.config/llm-keys.env"],
 	"key_command": { "opengateway": ["/opt/homebrew/bin/op", "read", "op://Private/OpenGateway/key"] },
 	"extra_env": { "openrouter": ["OPENROUTER_MANAGEMENT_KEY"] },
@@ -214,12 +210,11 @@ Provider logos are **not included in this repository**: they are other companies
 
 - `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `opengateway`, `openrouter`, or a `providers[].id`. Case does not matter. A Disconnect in the card still wins.
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
-- `shell_env` — `true` turns the login-shell capture on (like connecting *Login shell*), `false` keeps it off even against a click. Default: off.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/`.
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
 - `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
-  - `id` (letters, digits, `_`, `-`, at most 58 characters; not a built-in id), `name`, optional `logo` (a file name in `icons/providers/`);
+  - `id` (letters, digits, `_`, `-`, at most 58 characters; not a built-in id or the reserved `shell`), `name`, optional `logo` (a file name in `icons/providers/`);
   - `env` — key variable names (looked up like the built-in ones);
   - `url` — `https://`, or `http://localhost` / `http://127.0.0.1` (any port); no user info (`user@host`). Fetched with `GET` every 5 minutes;
   - `balance` — dot path to the remaining balance in the JSON response (`data.balance`; numeric segments index arrays from 1), or `total` and `used` paths and the balance is `total − used`;
@@ -246,7 +241,7 @@ Detection re-runs every 3 minutes (no reload needed), and on *Refresh* (the card
 
 ### Limits of Tern's host environment
 
-The plugin runs in Tern's daemon, which may not have your shell's environment (started from the Dock or as a login item). The login-shell capture and `key_command` are for that. Processes the plugin starts get the PATH Tern builds from your login shell; a Node CLI installed with a version manager the shell does not set up for non-interactive use may still miss `node`. A key that only appears after you answer a prompt needs `key_command` or `key_files`.
+The plugin runs in Tern's daemon, which may not have your shell's environment (started from the Dock or as a login item). The plugin does not run your shell to get it: it only reads literal assignments from the [shell files](#-where-keys-come-from-and-what-is-stored). For a key your startup files compute (`export X="$(…)"`, a `source`d vault) or one that needs a prompt, use `key_command` (a command that prints the key) or write it to a file listed in `key_files`. Processes the plugin starts get the PATH Tern builds from your shell's startup files; a Node CLI installed with a version manager that this PATH does not cover may still miss `node`.
 
 </details>
 

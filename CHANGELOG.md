@@ -12,6 +12,10 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 - The **Agent quota** bar no longer writes the age of old numbers (`41% (2h ago)`): it dims them, and the hover card and block say how old they are.
 
+### Removed
+
+- The **Login shell** source: the plugin no longer runs your login shell (`$SHELL -l -i`) to look for API keys, and the `shell_env` setting is gone. Old settings are ignored: a `shell_env` of any value or `"shell"` in `enable`/`disable` left in `config.json` is skipped with a warning in Tern's log (it does not make the config invalid), and an earlier Connect of *Login shell* turns nothing on. `shell` stays reserved as a provider id. Keys written literally in your shell files are still read; for a key your startup files compute, use `key_command` or `key_files`.
+
 ### Fixed
 
 - The **Edit widgets…** previews show the local Claude and OpenGateway logos too, not only the widget bar.

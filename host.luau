@@ -18,11 +18,11 @@ local PROFILE_RELS = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash
 -- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
 -- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
 local CONFIG_NAME = "config.json"
--- Subscription sources (and the login-shell capture, id `shell`) are opt-in: `gate.enabled(id)` (defined with the
--- config reader below) is checked right before every credential read, Keychain or process run and request of a
--- source. `on`, `broken`, `off`, `found` and `keyed` cache the last detection pass for rendering (no file access
--- while rendering). `pending`: the one source whose Connect waits for Confirm (in memory only, so a reload drops
--- it). `managing`: the hover card shows the Sources list.
+-- Subscription sources are opt-in: `gate.enabled(id)` (defined with the config reader below) is checked right
+-- before every credential read, Keychain or process run and request of a source. `on`, `broken`, `off`, `found` and
+-- `keyed` cache the last detection pass for rendering (no file access while rendering). `pending`: the one source
+-- whose Connect waits for Confirm (in memory only, so a reload drops it). `managing`: the hover card shows the
+-- Sources list.
 type Gate = {
 	ids: { [string]: boolean },
 	paths: { string },
@@ -185,9 +185,9 @@ local latest: SampleState = {}
 -- Poll bookkeeping that survives a reload (kv `polls`): per source, when it was last asked, when the next ask is due
 -- (its backoff included) and its last good numbers (percentages, amounts, reset times; never a token or key). A
 -- reload shows those numbers and asks only when the next ask is due, so editing or reloading the plugin does not
--- hammer the vendors. Ids: `claude`, `agy`, registry ids, `credit:<id>`, and `run:shell` / `run:<id>` for the login
--- shell and key_command runs. Also the age rules for numbers shown: older than STALE_MS they are marked with their
--- age and dimmed; older than OLD_MS the bar shows "stale" instead of them.
+-- hammer the vendors. Ids: `claude`, `agy`, registry ids, `credit:<id>`, and `run:<id>` for key_command runs. Also
+-- the age rules for numbers shown: older than STALE_MS they are marked with their age and dimmed; older than OLD_MS
+-- the bar shows "stale" instead of them.
 local polls: {
 	KV: string,
 	STALE_MS: number,
@@ -866,7 +866,7 @@ end
 
 -- Where a CLI is found, by name: a hit is kept while the file is still there, a miss for 10 minutes (Refresh forgets
 -- both), so the directory scans do not run on every pass. The absolute path is what gets run, with no PATH of the
--- plugin's: the process keeps the PATH Tern gives it (the login shell's), so a Node CLI still finds `node`.
+-- plugin's: the process keeps the PATH Tern gives it, so a Node CLI still finds `node`.
 local bin_cache: { [string]: { path: string?, at: number } } = {}
 
 local function find_bin(name: string): string?
@@ -1166,7 +1166,6 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 end
 
 type Config = {
-	shell_env: boolean,
 	broken: boolean,
 	key_command: { [string]: { string } },
 	key_files: { string },
@@ -1177,14 +1176,16 @@ type Config = {
 }
 
 -- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`, for subscription
--- sources, API credit providers (built-in and config `providers`, by lower-case id) and `shell` (the login-shell
--- capture, with `shell_env: true` / `false` in place of enable/disable). Every existing config.json (data dir and
--- plugin dir) is read and their lists are merged; `disable` always wins, also over a click. A Connect of a config
--- provider holds the host of its `url` and lapses when that host changes; `enable` is consent by itself.
+-- sources and API credit providers (built-in and config `providers`, by lower-case id). Every existing config.json
+-- (data dir and plugin dir) is read and their lists are merged; `disable` always wins, also over a click. A Connect
+-- of a config provider holds the host of its `url` and lapses when that host changes; `enable` is consent by itself.
 -- Fail closed: an existing file that cannot be read or parsed as an object, an `enable`/`disable` that is not a list
--- of strings, an id that is none of the above or a `shell_env` that is not a boolean leaves every source (and the
--- shell) off, whatever was clicked. kv `connected`/`disconnected` are written only by the Confirm and Disconnect
--- handlers; no other kv key (older versions' included) can turn anything on. Returns (on, broken, off in config).
+-- of strings or an id that is none of the above leaves every source off, whatever was clicked. kv
+-- `connected`/`disconnected` are written only by the Confirm and Disconnect handlers; no other kv key (older
+-- versions' included) can turn anything on. Compatibility: up to 0.2.0 there was also a source `shell` (a login-shell
+-- capture, setting `shell_env`). A `shell_env` of any value, `shell` in `enable`/`disable` and an old kv Connect of it
+-- are ignored (they neither turn anything on nor count as errors); the id stays reserved (RESERVED_IDS).
+-- Returns (on, broken, off in config).
 gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	-- One file as a JSON object, or nil. A top level that is not an object (`[]` decodes to an empty table too,
 	-- so the text is checked) does not count.
@@ -1232,7 +1233,8 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	end
 	gate.hosts = hosts
 	local function known(id: string): boolean
-		return gate.ids[id] == true or gate.credit_ids[id] == true or id == "shell" or hosts[id] ~= nil
+		-- `shell` is never known, also when a (rejected) `providers` entry carries that id: no consent carries over.
+		return id ~= "shell" and (gate.ids[id] == true or gate.credit_ids[id] == true or hosts[id] ~= nil)
 	end
 	for _, item in ipairs(raws) do
 		local path, raw = item.path, item.raw
@@ -1251,7 +1253,9 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 				else
 					for _, v in ipairs(list) do
 						local id = if type(v) == "string" then string.lower(trim(v)) else nil
-						if id and known(id) then
+						if id == "shell" then
+							config_warn(path .. ": 'shell' in " .. field .. " is no longer a source; ignored")
+						elseif id and known(id) then
 							if field == "enable" then
 								on[id] = true
 							else
@@ -1265,17 +1269,12 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 				end
 			end
 		end
-		if raw.shell_env == true then
-			on.shell = true
-		elseif raw.shell_env == false then
-			off.shell = true
-		elseif raw.shell_env ~= nil then
-			bad = true
-			config_warn(path .. ": shell_env must be true or false")
+		if raw.shell_env ~= nil then
+			config_warn(path .. ": shell_env is no longer used; ignored")
 		end
 	end
 	if bad then
-		config_warn("config.json has a problem: every source (subscriptions, API credit) and the login-shell capture are off until it is fixed")
+		config_warn("config.json has a problem: every source (subscriptions, API credit) is off until it is fixed")
 		return {}, true, {}
 	end
 	local connected, disconnected = gate.clicks()
@@ -1322,8 +1321,7 @@ end
 
 local function load_config(): Config
 	local on, broken = gate.scan()
-	-- The login-shell capture is a source of its own (`shell`): `shell_env: true` or a confirmed click turns it on.
-	local cfg: Config = { shell_env = on.shell == true, key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {} }
+	local cfg: Config = { key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {} }
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
 			local text, read_err = read_file_safe(path)
@@ -1435,17 +1433,14 @@ local function lookup(maps: { { [string]: string } }, names: { string }): string
 	return nil
 end
 
--- Keys that only exist once a program has run: what the login shell exports, and the user's `key_command`s.
--- Both run in the background; their results are cached and picked up by the next detection pass.
+-- Keys that only exist once a program has run: the user's `key_command`s. They run in the background; their
+-- results are cached and picked up by the next detection pass.
 local KEY_RUN_TIMEOUT_MS = 10000
-local ENV_MARK = "@@agent-quota-env@@"
 
 -- Each runs once per load, again on Refresh or when its input (`signature`) changes; never on a timer, since a
--- vault may prompt and startup files may start things.
+-- vault may prompt.
 type KeyRun = { done: boolean?, signature: string?, running: boolean, forced: boolean?, retry: TimerHandle? }
 
-local shell_values: { [string]: string } = {}
-local shell_run: KeyRun = { running = false }
 local command_values: { [string]: string } = {}
 local command_runs: { [string]: KeyRun } = {}
 local redetect_keys: () -> ()
@@ -1473,22 +1468,20 @@ end
 
 -- Cached values stay in use until a newer run replaces them.
 local function expire_key_runs()
-	shell_run.done = false
-	shell_run.forced = true
 	for _, run in pairs(command_runs) do
 		run.done = false
 		run.forced = true
 	end
 end
 
-local function run_for_key(run: KeyRun, signature: string, what: string, argv: { string }, env: { [string]: string }?, apply: (string) -> boolean)
+local function run_for_key(run: KeyRun, signature: string, what: string, argv: { string }, apply: (string) -> boolean)
 	run.running = true
 	run.signature = signature
 	local function done()
 		run.running = false
 		run.done = true
 	end
-	local ok = pcall(tern.process.run, argv, { timeout_ms = KEY_RUN_TIMEOUT_MS, env = env, cwd = home_dir() }, function(res)
+	local ok = pcall(tern.process.run, argv, { timeout_ms = KEY_RUN_TIMEOUT_MS, cwd = home_dir() }, function(res)
 		done()
 		if unloaded then
 			return
@@ -1506,44 +1499,6 @@ local function run_for_key(run: KeyRun, signature: string, what: string, argv: {
 	end
 end
 
--- The same capture Tern uses for programs it starts: a login, interactive shell, so startup files that
--- compute a value (`export X="$(…)"`, `source …`) have run. Only the wanted names are kept.
-local function capture_shell_env(wanted: { [string]: boolean })
-	local names: { string } = {}
-	for name in pairs(wanted) do
-		table.insert(names, name)
-	end
-	table.sort(names)
-	local signature = table.concat(names, " ")
-	if tern.runtime.os == "windows" or not gate.enabled("shell") or not key_run_due(shell_run, signature, "run:shell") then
-		return
-	end
-	local shell = tern.getenv("SHELL")
-	if not shell or shell == "" then
-		shell = if tern.runtime.os == "macos" then "/bin/zsh" else "/bin/sh"
-	end
-	local script = "printf " .. ENV_MARK .. "; /usr/bin/env -0; printf " .. ENV_MARK
-	run_for_key(shell_run, signature, "login shell", { shell, "-l", "-i", "-c", script }, { TERN_ENV_CAPTURE = "1" }, function(out)
-		local _, first = string.find(out, ENV_MARK, 1, true)
-		local last = first and string.find(out, ENV_MARK, first + 1, true)
-		if not first or not last then
-			return false
-		end
-		local found: { [string]: string } = {}
-		for _, entry in ipairs(string.split(string.sub(out, first + 1, last - 1), "\0")) do
-			local name, value = string.match(entry, "^([%a_][%w_]*)=(.+)$")
-			if name and wanted[name] then
-				found[name] = value
-			end
-		end
-		-- Dropped if the capture was disconnected while it ran.
-		if gate.enabled("shell") then
-			shell_values = found
-		end
-		return true
-	end)
-end
-
 local function run_key_command(id: string, argv: { string })
 	-- Only for a source that is on: a key_command may prompt, and its output is a key.
 	if not gate.enabled(id) then
@@ -1558,7 +1513,7 @@ local function run_key_command(id: string, argv: { string })
 	if not key_run_due(run, signature, "run:" .. id) then
 		return
 	end
-	run_for_key(run, signature, "key_command for " .. id, argv, nil, function(out)
+	run_for_key(run, signature, "key_command for " .. id, argv, function(out)
 		if not gate.enabled(id) then
 			return false
 		end
@@ -1568,11 +1523,8 @@ local function run_key_command(id: string, argv: { string })
 	end)
 end
 
--- key_command -> Tern's env -> what the login shell exported (when its capture is on and has run) -> shell profile
--- files -> plugin kv `<id>_api_key` -> config key files. The shell's value comes before the profile parse: it is what
--- the startup files really export after every reassignment and `source`, where a parsed line may be stale. The login
--- shell is run only for names all the other sources miss.
-local function find_key(p: { id: string, env: { string } }, profiles: { { [string]: string } }, extra: { { [string]: string } }, use_shell: boolean): string?
+-- key_command -> Tern's env -> shell profile files -> plugin kv `<id>_api_key` -> config key files.
+local function find_key(p: { id: string, env: { string } }, profiles: { { [string]: string } }, extra: { { [string]: string } }): string?
 	if command_values[p.id] then
 		return command_values[p.id]
 	end
@@ -1580,12 +1532,6 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 		local v = tern.getenv(name)
 		if type(v) == "string" and v ~= "" then
 			return v
-		end
-	end
-	if use_shell then
-		local from_shell = lookup({ shell_values }, p.env)
-		if from_shell then
-			return from_shell
 		end
 	end
 	local from_profile = lookup(profiles, p.env)
@@ -3116,18 +3062,9 @@ local function detect_credit_providers(): boolean
 	subs_cfg.off = off
 	-- Subscriptions that authenticate with an API key share the same key search. One that is off is only checked for
 	-- whether a key is there (the Sources list says "API key found"): in the files and environment read for the credit
-	-- keys anyway, never with its key_command or the login shell, and nothing of it is kept.
+	-- keys anyway, never with its key_command, and nothing of it is kept.
 	local sub_keys: { { sub: SubProvider, env: { string } } } = {}
 	local sub_dropped = false
-	-- The login shell is asked only for the names of sources that are on.
-	local shell_wanted: { [string]: boolean } = {}
-	for _, p in ipairs(list) do
-		if cfg.on[string.lower(p.id)] then
-			for _, n in ipairs(p.env) do
-				shell_wanted[n] = true
-			end
-		end
-	end
 	for _, sp in ipairs(SUB_PROVIDERS) do
 		local names = sp.env
 		if names then
@@ -3137,9 +3074,6 @@ local function detect_credit_providers(): boolean
 			end
 			for _, n in ipairs(env) do
 				wanted[n] = true
-				if not off[sp.id] then
-					shell_wanted[n] = true
-				end
 			end
 			if off[sp.id] then
 				sub_dropped = set_sub_present(sp, false, nil) or sub_dropped
@@ -3169,7 +3103,6 @@ local function detect_credit_providers(): boolean
 	local extra = read_env_files(key_paths, wanted, true)
 
 	local changed = false
-	local unresolved = false
 	for id in pairs(command_values) do
 		if not cfg.key_command[id] then
 			command_values[id] = nil
@@ -3180,8 +3113,8 @@ local function detect_credit_providers(): boolean
 		local gid = string.lower(p.id)
 		local argv = cfg.key_command[p.id]
 		if not cfg.on[gid] then
-			-- Not connected: only which name is set, for the Sources list (no request, no key_command, no shell, and
-			-- the value is neither kept nor shown). Its state and saved numbers go.
+			-- Not connected: only which name is set, for the Sources list (no request, no key_command, and the value
+			-- is neither kept nor shown). Its state and saved numbers go.
 			if argv then
 				keyname[gid] = "key_command"
 			end
@@ -3206,26 +3139,23 @@ local function detect_credit_providers(): boolean
 		if argv then
 			run_key_command(p.id, argv)
 		end
-		local key = find_key(p, profiles, extra, cfg.shell_env)
+		local key = find_key(p, profiles, extra)
 		if key then
 			-- Which name it came from, for the Sources line (never the value).
 			keyname[gid] = if command_values[p.id] then "key_command" else p.env[1]
 			for _, name in ipairs(p.env) do
 				local v = tern.getenv(name)
-				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) or (cfg.shell_env and shell_values[name]) then
+				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) then
 					keyname[gid] = if command_values[p.id] then "key_command" else name
 					break
 				end
 			end
 		end
-		if not key and not argv then
-			unresolved = true
-		end
-		-- After a reload a key that comes from a key_command or the login shell may wait for that run's cooldown;
-		-- meanwhile the saved numbers stay (key "": shown, not asked).
+		-- After a reload a key that comes from a key_command may wait for that run's cooldown; meanwhile the saved
+		-- numbers stay (key "": shown, not asked).
 		if not key then
 			local cmd_run = command_runs[p.id]
-			local cooling = (argv ~= nil and not (cmd_run and cmd_run.done)) or (cfg.shell_env and not shell_run.done)
+			local cooling = argv ~= nil and not (cmd_run and cmd_run.done)
 			local _, saved = polls.wait("credit:" .. p.id)
 			if cooling and type(saved) == "table" and saved.ok == true then
 				key = ""
@@ -3246,7 +3176,7 @@ local function detect_credit_providers(): boolean
 			if type(v) == "string" and v ~= "" then
 				return v
 			end
-			local found = (if cfg.shell_env then shell_values[name] else nil) or lookup(profiles, { name }) or lookup(extra, { name })
+			local found = lookup(profiles, { name }) or lookup(extra, { name })
 			if found then
 				return found
 			end
@@ -3278,9 +3208,6 @@ local function detect_credit_providers(): boolean
 			end
 			local key = sub_key(id, sk.env)
 			keyed[id] = key ~= nil
-			if not key and not argv then
-				unresolved = true
-			end
 			if set_sub_present(sk.sub, key ~= nil, key) then
 				changed = true
 			end
@@ -3288,9 +3215,6 @@ local function detect_credit_providers(): boolean
 	end
 	gate.keyed = keyed
 	gate.keyname = keyname
-	if unresolved and cfg.shell_env then
-		capture_shell_env(shell_wanted)
-	end
 	for id in pairs(credit_state) do
 		if not by_id[id] and drop_credit(id) then
 			changed = true
@@ -3701,7 +3625,8 @@ local function add_tools(rows: { WidgetCardRow })
 	end
 end
 
--- The bar shows one subscription and one API balance. The user picks each by clicking its section in the card.
+-- The bar shows one subscription and one API balance. The user picks each in the card, by clicking a subscription's
+-- title row or a provider's credit row.
 local PIN_SUB_KEY = "pin_sub"
 local PIN_API_KEY = "pin_api"
 
@@ -3884,8 +3809,6 @@ local sources: {
 	end,
 }
 do
-	local SHELL: SourceInfo = { id = "shell", name = "Login shell", logo = nil, does = "Runs your login shell ($SHELL -l -i) after load and on Refresh to find API keys your startup files compute; keeps only those keys." }
-
 	-- The credit provider behind a lower-case source id (built-in or from config.json).
 	local function provider(id: string): CreditProvider?
 		for _, p in ipairs(credit_providers) do
@@ -3922,18 +3845,15 @@ do
 				return info
 			end
 		end
-		if id == "shell" then
-			return SHELL
-		end
 		local p = provider(id)
 		return if p then credit_info(p) else nil
 	end
 
-	-- Connected sources, subscriptions and credit providers (the login shell is not counted).
+	-- Connected sources, subscriptions and credit providers.
 	sources.count = function(): number
 		local n = 0
 		for id in pairs(gate.on) do
-			if id ~= "shell" and sources.info(id) then
+			if sources.info(id) then
 				n += 1
 			end
 		end
@@ -3942,9 +3862,7 @@ do
 
 	-- A connected source's state, worded for the Sources list and the card: (text, tone).
 	local function connected_status(id: string): (string, string?)
-		if id == "shell" then
-			return "Connected", "ok"
-		elseif id == "claude" then
+		if id == "claude" then
 			local c = latest.claude
 			if c and c.ok then
 				return if c.expired then "Login expired" else "Connected", if c.expired then "warn" else "ok"
@@ -4013,8 +3931,6 @@ do
 			return "Detected", nil
 		elseif not credit and gate.keyed[id] then
 			return "API key found", nil
-		elseif id == "shell" and tern.runtime.os ~= "windows" then
-			return "Available", "muted"
 		end
 		return "", nil
 	end
@@ -4053,9 +3969,9 @@ do
 		return pd ~= nil and pd.id == id and now_epoch_ms() < pd.until_ms
 	end
 
-	-- The list: a section of subscriptions and one of API credit (with the login shell, which finds keys), one row
-	-- per source that is connected, detected, keyed or off in config.json. A source not found here is left out
-	-- (README lists what each one needs); with nothing to list, one line says so.
+	-- The list: a section of subscriptions and one of API credit, one row per source that is connected, detected,
+	-- keyed or off in config.json. A source not found here is left out (README lists what each one needs); with
+	-- nothing to list, one line says so.
 	sources.rows = function(connected: number): { WidgetCardRow }
 		local rows: { WidgetCardRow } = {}
 		table.insert(rows, {
@@ -4080,7 +3996,6 @@ do
 		for _, p in ipairs(credit_providers) do
 			table.insert(credits, credit_info(p))
 		end
-		table.insert(credits, SHELL)
 		local listed = 0
 		for _, group in ipairs({ { title = "Subscriptions", items = subs }, { title = "API credit", items = credits } }) do
 			local head_at = #rows + 1
@@ -4088,10 +4003,8 @@ do
 			for _, info in ipairs(group.items) do
 				local text, tone = sources.status(info.id)
 				if text ~= "" then
-					if info.id ~= "shell" then
-						listed += 1
-						any = true
-					end
+					listed += 1
+					any = true
 					local button: { id: string, label: string }? = nil
 					if gate.on[info.id] then
 						button = { id = "disconnect", label = "Disconnect" }
@@ -4584,9 +4497,6 @@ sources.act = function(row: string, act: string): boolean
 		elseif id == "copilot" then
 			pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
 			subs_cfg.gh_block = nil
-		elseif id == "shell" then
-			shell_values = {}
-			shell_run.done = false
 		end
 		-- An API credit provider: its pick, saved balance and key_command result.
 		for _, cp in ipairs(credit_providers) do
@@ -4643,10 +4553,6 @@ sources.act = function(row: string, act: string): boolean
 			gate.managing = true
 			tern.log.info("agent-quota: " .. id .. " connected")
 			detect_once()
-			if id == "shell" then
-				expire_key_runs()
-				redetect_keys()
-			end
 		elseif act == "disconnect" and confirm_row == "" then
 			gate.pending = nil
 			save_clicks(id, false)

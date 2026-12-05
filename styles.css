@@ -173,16 +173,23 @@
 	padding: 1px 8px;
 }
 
+/* Room between the list's source rows. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src'] {
+	padding-top: 1px;
+	padding-bottom: 1px;
+}
+
 /* "Subscriptions" / "API credit" inside the list. */
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] {
 	min-height: 0;
-	padding-top: 6px;
+	padding-top: 12px;
+	padding-bottom: 4px;
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='src-group'] .wgc-k {
-	color: var(--t3);
-	font-size: 0.85em;
-	font-weight: 600;
+	color: var(--t1);
+	font-size: 1.15em;
+	font-weight: 700;
 }
 
 /* What Connect will do, wrapped under its source, before Confirm / Cancel. */
