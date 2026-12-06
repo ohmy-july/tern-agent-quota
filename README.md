@@ -99,6 +99,21 @@ Before a source is connected only these checks run: whether a file exists, and f
 
 *Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). A Claude Code whose login lives only in the macOS Keychain and whose `claude` binary is elsewhere is not listed: add `"claude"` to `enable`.
 
+**Per OS.** Everything that differs between systems sits in one `PLATFORM` section near the top of `host.luau`.
+
+| | macOS | Linux | Windows |
+| - | - | - | - |
+| Home directory | `$HOME` | `$HOME` | `%USERPROFILE%` (where the CLIs keep their files), else `%HOME%` |
+| `PATH` separator, program names | `:`, `name` | `:`, `name` | `;`, `name.exe`, `name.cmd`, `name.bat` |
+| Extra binary dirs (besides `PATH`) | the list above | the list above | `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, `%APPDATA%\npm` |
+| Claude login | `~/.claude/.credentials.json`, else the Keychain | `~/.claude/.credentials.json` | `%USERPROFILE%\.claude\.credentials.json` |
+| Codex | `$CODEX_HOME` or `~/.codex` | same | `%CODEX_HOME%` or `%USERPROFILE%\.codex` |
+| GitHub CLI `hosts.yml` | `~/.config/gh/hosts.yml` | `~/.config/gh/hosts.yml` | `%APPDATA%\GitHub CLI\hosts.yml`, then `~/.config/gh/hosts.yml` |
+| Copilot editor files, Gemini | `~/.config/github-copilot/*.json`, `~/.gemini/oauth_creds.json` | same | same paths under `%USERPROFILE%` (not confirmed on Windows) |
+| Plugin data / `config.json` | see [Configuration](#%EF%B8%8F-configuration) | | |
+
+The macOS Keychain is only consulted on macOS. `key_files` entries may start with `~/` (on Windows also `~\`) or be absolute (`C:\...`, `C:/...` on Windows). Only macOS has the `security` command; on Linux and Windows every lookup is a plain existence check.
+
 </details>
 
 ## 🔐 What it reads and sends
@@ -184,7 +199,15 @@ Provider logos are **not included in this repository**: they are other companies
 
 `config.json`, JSON, in either or both of:
 
-1. the plugin's data directory — on macOS `~/Library/Application Support/Tern/plugin-data/agent-quota/config.json` (kept across reinstalls);
+1. the plugin's data directory, `<state>/plugin-data/agent-quota/config.json` (kept across reinstalls), where `<state>` is Tern's state directory:
+
+   | OS | `config.json` |
+   | - | - |
+   | macOS | `~/Library/Application Support/Tern/plugin-data/agent-quota/config.json` |
+   | Linux | `$XDG_STATE_HOME/tern/plugin-data/agent-quota/config.json` (default `~/.local/state/tern/plugin-data/agent-quota/config.json`) |
+   | Windows | `%LOCALAPPDATA%\Tern\plugin-data\agent-quota\config.json` (e.g. `C:\Users\you\AppData\Local\Tern\plugin-data\agent-quota\config.json`) |
+
+   With `TERN_CONFIG_DIR` set, Tern uses `$TERN_CONFIG_DIR/plugin-data/agent-quota/` on every OS; `tern.plugin.data` is always that folder;
 2. the plugin directory itself (handy for a `tern plugin link`ed checkout).
 
 `enable` and `disable` of both files are merged; for every other setting the first file found is used.
@@ -211,7 +234,7 @@ Provider logos are **not included in this repository**: they are other companies
 - `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `opengateway`, `openrouter`, or a `providers[].id`. Case does not matter. A Disconnect in the card still wins.
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
-- `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/`.
+- `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
 - `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
   - `id` (letters, digits, `_`, `-`, at most 58 characters; not a built-in id or the reserved `shell`), `name`, optional `logo` (a file name in `icons/providers/`);

@@ -2,14 +2,17 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-06
 
 ### Added
 
+- **Windows support.** The home directory is `HOME`, else `USERPROFILE`; `PATH` is split on `;` and programs are looked up as `name.exe`, `name.cmd` and `name.bat`; extra binary directories are `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%APPDATA%\npm`; the GitHub CLI's `hosts.yml` is read from `%APPDATA%\GitHub CLI\` (then `~/.config/gh/`); `key_files` accept `C:\...` paths and `~\`. Before this, nothing was detected on Windows.
+- The README lists the per-OS differences (detection paths, `config.json` location on macOS, Linux and Windows).
 - With local logo files, the **Agent quota** widget shows the picked API provider's logo before its balance (`42% · [logo] $12.50`).
 
 ### Changed
 
+- All per-OS facts (home directory, `PATH` separator, program suffixes, extra binary dirs, which credential stores exist, where other tools keep their files) moved into one `PLATFORM` section at the top of `host.luau`. macOS and Linux behave as before.
 - The hover card header (title, **Used | Left**, refresh) stays in place while a long card scrolls.
 - Slightly more room between the API provider logo and its balance in the bar; the card's dividers spaced like Tern's own cards and none between one subscription and the next; a shorter elapsed-time tick on the gauges.
 - The hover card titles its two groups **Subscriptions** and **API credit**; a connected API provider without numbers is listed under **API credit**.
@@ -85,6 +88,6 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[Unreleased]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...main
+[0.3.0]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...main
 [0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...169472f
 [0.1.0]: https://github.com/ohmy-july/tern-agent-quota/tree/1c027a3
