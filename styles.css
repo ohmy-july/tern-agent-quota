@@ -42,7 +42,66 @@
 	bottom: 4px;
 	height: 4px;
 	border-radius: 999px;
-	background: linear-gradient(to right, var(--aq-color, var(--t3)) var(--aq-fill, 0%), var(--l2) var(--aq-fill, 0%));
+	/* Layers, top first: three that only motion shows (on Used | Left the shorter of the two lengths and the old length
+	 * on its way out; then the moving fill), the gauge at rest, and the track behind the moving layers. Their widths come
+	 * from the card (below), which at rest gives all but the gauge no width. */
+	background:
+		linear-gradient(to right, var(--aq-color, var(--t3)) min(var(--aq-fill, 0%), calc(100% - var(--aq-fill, 0%))), transparent min(var(--aq-fill, 0%), calc(100% - var(--aq-fill, 0%)))) left top no-repeat,
+		linear-gradient(to right, var(--aq-color, var(--t3)) calc(100% - var(--aq-fill, 0%)), transparent calc(100% - var(--aq-fill, 0%))) left top no-repeat,
+		linear-gradient(to right, var(--aq-color, var(--t3)) var(--aq-fill, 0%), transparent var(--aq-fill, 0%)) left top no-repeat,
+		linear-gradient(to right, var(--aq-color, var(--t3)) var(--aq-fill, 0%), var(--l2) var(--aq-fill, 0%)) left top no-repeat,
+		linear-gradient(var(--l2), var(--l2)) left top no-repeat;
+	background-size: inherit;
+}
+
+/* Gauge motion, timed like Tern's own card gauges: the fill grows from the left when the card opens, and moves from the
+ * old length to the new one on Used | Left (the old length is always 100% less the new one). Tern rebuilds every row
+ * whenever anything in the card changes, each countdown minute included, so a transition on a row never starts and an
+ * animation on it would replay each time. Only the card itself stays: it animates the layer widths, and the rows
+ * inherit them (a custom property set in keyframes does not reach them). Tern's own card backgrounds are plain colours,
+ * so the widths do nothing to the card. A theme that rewrites the card's `background` resets them; `aq-hold` puts them
+   back, since a filling animation outranks such a rule. */
+.wgc[data-widget^='agent-quota/'] {
+	background-size: 0% 100%, 0% 100%, 0% 100%, 100% 100%, 0% 100%;
+}
+
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-rows,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'] {
+	background-size: inherit;
+}
+
+/* `.closing` keeps Tern's own exit animation. */
+.wgc[data-widget^='agent-quota/']:not(.closing) {
+	animation: aq-hold 1ms both, aq-grow 0.4s spring(400ms, 0);
+}
+
+/* A change of mode adds a name, which starts it. `aq-grow` is last, so it wins while the card opens, and it stays in
+   the list, so it does not run again. */
+.wgc[data-widget^='agent-quota/']:not(.closing):has(.wgc-plugin-row[data-tone~='mode-used']) {
+	animation: aq-hold 1ms both, aq-to-used 0.4s spring(400ms, 0), aq-grow 0.4s spring(400ms, 0);
+}
+
+.wgc[data-widget^='agent-quota/']:not(.closing):has(.wgc-plugin-row[data-tone~='mode-left']) {
+	animation: aq-hold 1ms both, aq-to-left 0.4s spring(400ms, 0), aq-grow 0.4s spring(400ms, 0);
+}
+
+@keyframes aq-hold {
+	from, to { background-size: 0% 100%, 0% 100%, 0% 100%, 100% 100%, 0% 100%; }
+}
+
+@keyframes aq-grow {
+	from { background-size: 0% 100%, 0% 100%, 0% 100%, 0% 100%, 100% 100%; }
+	to { background-size: 0% 100%, 0% 100%, 100% 100%, 0% 100%, 100% 100%; }
+}
+
+@keyframes aq-to-used {
+	from { background-size: 100% 100%, 100% 100%, 0% 100%, 0% 100%, 100% 100%; }
+	to { background-size: 100% 100%, 0% 100%, 100% 100%, 0% 100%, 100% 100%; }
+}
+
+@keyframes aq-to-left {
+	from { background-size: 100% 100%, 100% 100%, 0% 100%, 0% 100%, 100% 100%; }
+	to { background-size: 100% 100%, 0% 100%, 100% 100%, 0% 100%, 100% 100%; }
 }
 
 /* The elapsed-time tick. */
@@ -124,7 +183,7 @@
 	border-radius: 6px;
 	background-color: transparent;
 	font-size: 0;
-	cursor: pointer;
+	cursor: default;
 }
 
 .wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='pick'] .wgc-btn.wgc-plugin-act:hover {
@@ -363,6 +422,23 @@
 	color: var(--t1);
 	font-weight: 600;
 	box-shadow: inset 0 0 0 1px var(--t3);
+}
+
+/* The header buttons light up under the pointer. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:hover {
+	color: var(--t1);
+	background-color: color-mix(in srgb, var(--t1) 14%, transparent);
+}
+
+/* A press still shows. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] .wgc-btn.wgc-plugin-act:active {
+	background-color: color-mix(in srgb, var(--t1) 22%, transparent);
+}
+
+/* The selected side stays as it is. */
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'][data-tone~='mode-used'] .wgc-btn.wgc-plugin-act:nth-last-child(3):hover,
+.wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'][data-tone~='mode-left'] .wgc-btn.wgc-plugin-act:nth-last-child(2):hover {
+	background-color: var(--l2);
 }
 
 /* Refresh as Tern's round-arrow icon; the label stays for assistive technology. */

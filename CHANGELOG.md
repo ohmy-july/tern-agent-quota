@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-07
+
+### Changed
+
+- The hover card's gauges fill from the left when it opens and move from the old length to the new one on **Used | Left**.
+- The header buttons light up under the pointer (not the selected side of **Used | Left**), and the card's selectable rows show the normal cursor instead of the hand.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
