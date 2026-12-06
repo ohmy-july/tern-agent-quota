@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-06
+
+### Added
+
+- **Opt-in WSL fallback on Windows.** A `wsl` setting in `config.json` (`{ "distro": "Ubuntu", "home": "/home/you" }`) lets Claude (`.claude/.credentials.json`), Gemini CLI (`.gemini/oauth_creds.json`) and the GitHub CLI login used for Copilot (`.config/gh/hosts.yml`) fall back to the files of that WSL home, read through `\\wsl.localhost\<distro>`. The Windows files come first; the WSL path is only looked at when the Windows file is missing (Claude: or has no usable token), so nothing touches WSL without the setting. Numbers from there are marked **WSL** on the card and in the block. Touching the path starts a stopped distro, which is why it is opt-in. Nothing is run (no `wsl.exe`), distros and homes are never discovered, Codex, `agy` and the API-key sources are not affected, and the files are only read. An invalid `wsl` value is skipped with a warning in Tern's log; on macOS and Linux the setting is ignored with a warning.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
@@ -88,6 +94,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.3.0]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...main
+[0.4.0]: https://github.com/ohmy-july/tern-agent-quota/compare/7351a54...main
+[0.3.0]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...7351a54
 [0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...169472f
 [0.1.0]: https://github.com/ohmy-july/tern-agent-quota/tree/1c027a3
