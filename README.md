@@ -110,6 +110,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Codex | `$CODEX_HOME` or `~/.codex` | same | `%CODEX_HOME%` or `%USERPROFILE%\.codex` |
 | GitHub CLI `hosts.yml` | `~/.config/gh/hosts.yml` | `~/.config/gh/hosts.yml` | `%APPDATA%\GitHub CLI\hosts.yml`, then `~/.config/gh/hosts.yml` |
 | Copilot editor files, Gemini | `~/.config/github-copilot/*.json`, `~/.gemini/oauth_creds.json` | same | same paths under `%USERPROFILE%` (not confirmed on Windows) |
+| `wsl` setting (fallback to a WSL home for Claude, Gemini, `hosts.yml`) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
 | Plugin data / `config.json` | see [Configuration](#%EF%B8%8F-configuration) | | |
 
 The macOS Keychain is only consulted on macOS. `key_files` entries may start with `~/` (on Windows also `~\`) or be absolute (`C:\...`, `C:/...` on Windows). Only macOS has the `security` command; on Linux and Windows every lookup is a plain existence check.
@@ -217,6 +218,7 @@ Provider logos are **not included in this repository**: they are other companies
 	"enable": ["claude", "codex", "copilot"],
 	"disable": ["agy"],
 	"key_files": ["~/.config/llm-keys.env"],
+	"wsl": { "distro": "Ubuntu", "home": "/home/you" },
 	"key_command": { "opengateway": ["/opt/homebrew/bin/op", "read", "op://Private/OpenGateway/key"] },
 	"extra_env": { "openrouter": ["OPENROUTER_MANAGEMENT_KEY"] },
 	"providers": [
@@ -235,6 +237,11 @@ Provider logos are **not included in this repository**: they are other companies
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last. Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
+- `wsl` — Windows only: `{ "distro": "Ubuntu", "home": "/home/you" }`. When Windows has no login file for Claude, Gemini or the GitHub CLI (Copilot), the plugin also looks in that WSL home, read through `\\wsl.localhost\<distro>\…`: `.claude/.credentials.json`, `.gemini/oauth_creds.json` and `.config/gh/hosts.yml`. A value that came from there is marked **WSL** on its card (`Claude · WSL`).
+  - The Windows files come first and are checked as before; the WSL path is not touched while the Windows file exists. For Claude it is also used when the Windows file has no usable token (expired or invalid). A WSL `hosts.yml` is used for its token only: `gh auth token` is not run for it.
+  - **Touching that path starts the distro if it is stopped**, and detection looks at it on every pass while the Windows file is missing. A source listed in `disable` never touches it. That is why the setting is off by default. The plugin never runs `wsl.exe` or anything inside WSL, and never finds distros or homes itself.
+  - Numbers belong to an account, not to a machine: this only matters when Windows has no login, or a different account from the one you use in WSL. Codex, `agy` and the API-key sources are not looked up in WSL. The files are only read; nothing is written or refreshed.
+  - `distro` may use letters, digits, `.`, `_` and `-`, and must not start with `.`; `home` is an absolute Unix path (starts with `/`, no `..`, no backslash). An invalid value is skipped with a one-time warning; on macOS and Linux the setting is ignored with a warning.
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
 - `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
   - `id` (letters, digits, `_`, `-`, at most 58 characters; not a built-in id or the reserved `shell`), `name`, optional `logo` (a file name in `icons/providers/`);

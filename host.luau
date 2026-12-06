@@ -17,6 +17,7 @@ local KEYCHAIN_TIMEOUT_MS = 10000
 --   shell files in `profile_rels`.
 type Platform = {
 	keychain: boolean, -- the macOS login Keychain is a credential store here
+	wsl: boolean, -- the `wsl` setting of config.json applies (see WSL below)
 	home_vars: { string }, -- environment variables tried in order for the home directory
 	home_missing: string, -- what a missing home is called in messages
 	path_sep: string, -- separator between PATH entries
@@ -46,6 +47,7 @@ end
 local function unix_platform(keychain: boolean): Platform
 	return {
 		keychain = keychain,
+		wsl = false,
 		home_vars = { "HOME" },
 		home_missing = "HOME",
 		path_sep = ":",
@@ -76,6 +78,7 @@ local PLATFORMS: { [string]: Platform } = {
 	linux = unix_platform(false),
 	windows = {
 		keychain = false,
+		wsl = true,
 		-- USERPROFILE first: Claude Code, Codex, gh and Gemini CLI keep their files there and ignore HOME on
 		-- Windows. HOME is only a fallback; one in the MSYS form (`/c/Users/x`) is skipped by home_dir.
 		home_vars = { "USERPROFILE", "HOME" },
@@ -119,6 +122,34 @@ local function native_path(path: string): string
 		return path
 	end
 	return (string.gsub(path, "/", PLATFORM.dir_sep))
+end
+
+-- === WSL (Windows only, opt-in) ===
+-- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
+-- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
+-- through `\\wsl.localhost\<distro>`. The distro and home are given, never discovered; nothing is run (no wsl.exe, no
+-- binary inside WSL). Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
+-- looked at when the Windows file is missing (Claude: or gives no usable token). Read only: no token is written
+-- back or refreshed. `wsl_root` stays nil without the key, so no code path below touches a WSL path then.
+local wsl_root: string? = nil
+local WSL_GH_HOSTS_REL = "/.config/gh/hosts.yml"
+
+-- The UNC root for a distro and a Linux home, or (nil, why it is invalid).
+local function wsl_root_for(distro: any, home: any): (string?, string?)
+	if type(distro) ~= "string" or string.match(distro, "^[%w_%-][%w%._%-]*$") == nil then
+		return nil, "distro must use only letters, digits, '.', '_' and '-', and not start with '.'"
+	end
+	if
+		type(home) ~= "string"
+		or string.sub(home, 1, 1) ~= "/"
+		or string.find(home, "\\", 1, true) ~= nil
+		or string.find(home, "..", 1, true) ~= nil
+	then
+		return nil, "home must be an absolute Unix path (starts with '/', no '..', no backslash)"
+	end
+	local trimmed = string.gsub(home, "/+$", "")
+	local rest = string.gsub(trimmed, "/+", "\\")
+	return "\\\\wsl.localhost\\" .. distro .. rest, nil
 end
 
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
@@ -174,6 +205,16 @@ local gate: Gate = {
 	managing = false,
 }
 
+-- A path under the WSL home (`rel` starts with `/`), in Windows form, for source `id`; nil without a `wsl` setting, or
+-- while `id` is off in config.json (or config.json is broken). Touching the path can start the distro, so a source
+-- that is off never gets one; a source not connected yet still does, so a WSL-only login can be found and connected.
+local function wsl_path(rel: string, id: string): string?
+	if wsl_root == nil or gate.broken or gate.off[id] then
+		return nil
+	end
+	return wsl_root .. (string.gsub(rel, "/", "\\"))
+end
+
 local CLAUDE_POLL_MS = 300 * 1000
 local CLAUDE_BACKOFF_MAX_MS = 900 * 1000
 local CREDIT_BACKOFF_MAX_MS = 900 * 1000
@@ -208,6 +249,7 @@ type ClaudeSample = {
 	seven_day: ClaudeWindow?,
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
+	wsl: boolean?, -- the login came from the WSL home (`wsl` in config.json)
 }
 
 type AgyEntry = {
@@ -709,7 +751,7 @@ local function restore_claude()
 	end
 end
 
-local function fetch_claude_usage(token: string)
+local function fetch_claude_usage(token: string, from_wsl: boolean)
 	if not gate.enabled("claude") then
 		return
 	end
@@ -775,6 +817,7 @@ local function fetch_claude_usage(token: string)
 			seven_day = seven_day,
 			scoped = parse_scoped_windows(body),
 			observed_ms = cb_now,
+			wsl = if from_wsl then true else nil,
 		}
 		pcall(function()
 			tern.kv.set(CLAUDE_KV_KEY, tern.json.encode(latest.claude))
@@ -822,12 +865,29 @@ local function poll_claude()
 	if creds_raw then
 		local token, err_key, err_msg = claude_token_from(creds_raw)
 		if token then
-			fetch_claude_usage(token)
+			fetch_claude_usage(token, false)
 			return
 		end
 		file_err_key, file_err_msg = err_key or file_err_key, err_msg or file_err_msg
 	else
 		file_err_msg = file_err_msg .. " (" .. tostring(read_err) .. ")"
+	end
+
+	-- Only here, with the Windows file missing or without a usable token, and only with a `wsl` setting: the WSL
+	-- home's credentials file (read only).
+	local wsl_creds = wsl_path(PLATFORM.claude_creds_rel, "claude")
+	if wsl_creds then
+		local wsl_raw = read_file_safe(wsl_creds)
+		if wsl_raw then
+			local token, err_key, err_msg = claude_token_from(wsl_raw)
+			if token then
+				fetch_claude_usage(token, true)
+				return
+			end
+			if not creds_raw then
+				file_err_key, file_err_msg = err_key or file_err_key, "WSL: " .. (err_msg or file_err_msg)
+			end
+		end
 	end
 
 	if not PLATFORM.keychain then
@@ -844,7 +904,7 @@ local function poll_claude()
 		if res.status == 0 then
 			local token = claude_token_from(trim(res.stdout))
 			if token then
-				fetch_claude_usage(token)
+				fetch_claude_usage(token, false)
 				return
 			end
 		end
@@ -1298,6 +1358,7 @@ type Config = {
 	broken: boolean,
 	key_command: { [string]: { string } },
 	key_files: { string },
+	wsl_root: string?, -- `wsl` setting: the UNC root of the WSL home (Windows only; see WSL)
 	extra_env: { [string]: { string } },
 	providers: { CreditProvider },
 	on: { [string]: boolean }, -- subscription sources turned on (gate.scan: every config file, merged, fail-closed)
@@ -1464,6 +1525,20 @@ local function load_config(): Config
 				return cfg
 			end
 			cfg.key_files = string_list(raw.key_files)
+			if raw.wsl ~= nil then
+				if not PLATFORM.wsl then
+					config_warn(path .. ": wsl is only used on Windows; ignored")
+				elseif type(raw.wsl) ~= "table" then
+					config_warn(path .. ": wsl must be an object with distro and home; skipped")
+				else
+					local root, why = wsl_root_for(raw.wsl.distro, raw.wsl.home)
+					if root then
+						cfg.wsl_root = root
+					else
+						config_warn(path .. ": wsl skipped: " .. tostring(why))
+					end
+				end
+			end
 			if type(raw.key_command) == "table" then
 				for id, argv in pairs(raw.key_command) do
 					local list = string_list(argv)
@@ -1903,6 +1978,7 @@ type SubSample = {
 	windows: { Window },
 	blocked: boolean?, -- the vendor reports that ordinary usage is not allowed right now
 	plan: string?,
+	wsl: boolean?, -- the login file came from the WSL home (`wsl` in config.json)
 	stale: boolean?, -- the last refresh failed; these are the earlier numbers
 	observed_ms: number,
 }
@@ -1914,6 +1990,7 @@ type SubOutcome = {
 	windows: { Window }?,
 	blocked: boolean?,
 	plan: string?,
+	wsl: boolean?, -- the login file came from the WSL home
 	err: string?,
 	transient: boolean?,
 	soft: boolean?, -- a "none" that may be a passing failure: an error instead when the source has answered before
@@ -2288,15 +2365,20 @@ local function gh_hosts_paths(): { string }
 	return if home then PLATFORM.gh_hosts(home) else {}
 end
 
--- The hosts.yml to read: the first candidate that exists, else the best one.
-local function gh_hosts_path(): string?
+-- The hosts.yml to read, and whether it is the WSL home's: the first Windows candidate that exists; with none of
+-- them and a `wsl` setting, the WSL one if it exists; else the best Windows one.
+local function gh_hosts_path(): (string?, boolean)
 	local cands = gh_hosts_paths()
 	for _, p in ipairs(cands) do
 		if path_exists(p) then
-			return p
+			return p, false
 		end
 	end
-	return cands[1]
+	local wsl_hosts = wsl_path(WSL_GH_HOSTS_REL, "copilot")
+	if wsl_hosts and path_exists(wsl_hosts) then
+		return wsl_hosts, true
+	end
+	return cands[1], false
 end
 
 -- The Copilot editor plugins' token files (apps.json, hosts.json) first, then the GitHub CLI's hosts.yml candidates.
@@ -2401,12 +2483,14 @@ end
 -- gh reads it there itself, so the plugin never touches gh's Keychain item). The output goes to the pipe only: never
 -- logged, shown or stored. `done(token, signature, failed)`; no token when the remembered "no Copilot" signature
 -- still matches. gh missing, not signed in, timed out or failing: no token, and gh is not asked again until Refresh.
-local function copilot_gh_token(done: (string?, string?, string?) -> ())
+-- `done`'s fourth argument is true for a token read from the WSL home's hosts.yml; that file is never followed by
+-- `gh auth token` (that would be the Windows login, not the WSL one).
+local function copilot_gh_token(done: (string?, string?, string?, boolean?) -> ())
 	if not gate.enabled("copilot") then
 		done(nil, nil)
 		return
 	end
-	local path = gh_hosts_path()
+	local path, from_wsl = gh_hosts_path()
 	local yml = if path then read_file_safe(path) else nil
 	if not yml then
 		done(nil, nil)
@@ -2420,10 +2504,10 @@ local function copilot_gh_token(done: (string?, string?, string?) -> ())
 		return
 	end
 	if tok then
-		done(tok, sig)
+		done(tok, sig, nil, from_wsl)
 		return
 	end
-	if not user then
+	if not user or from_wsl then
 		done(nil, nil)
 		return
 	end
@@ -2491,7 +2575,7 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 		return
 	end
 	local function with_gh(fallback: SubOutcome)
-		copilot_gh_token(function(tok, sig, failed)
+		copilot_gh_token(function(tok, sig, failed, from_wsl)
 			if failed and fallback.kind == "expired" then
 				-- The editor token was rejected: say so, whatever happened to the gh fallback.
 				done(fallback)
@@ -2505,6 +2589,9 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 				return
 			end
 			ask_copilot(tok, function(out)
+				if from_wsl then
+					out.wsl = true
+				end
 				if out.kind == "none" then
 					-- A "no Copilot" answer for gh is remembered (unless it is a soft one after earlier numbers)...
 					if not (out.soft and subs_cfg.seen.copilot) then
@@ -2542,9 +2629,19 @@ end
 local GEMINI_LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
 local GEMINI_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
 
-local function gemini_creds_path(): string?
+-- The OAuth file and whether it is the WSL home's: the Windows file if it exists; else, with a `wsl` setting, the WSL
+-- one if it exists; else the Windows path (nil without a home).
+local function gemini_creds_path(): (string?, boolean)
 	local home = home_dir()
-	return if home then home .. PLATFORM.gemini_creds_rel else nil
+	local win = if home then home .. PLATFORM.gemini_creds_rel else nil
+	if win and path_exists(win) then
+		return win, false
+	end
+	local wsl_creds = wsl_path(PLATFORM.gemini_creds_rel, "gemini")
+	if wsl_creds and path_exists(wsl_creds) then
+		return wsl_creds, true
+	end
+	return win, false
 end
 
 local function parse_gemini(body: any): SubOutcome
@@ -2585,7 +2682,14 @@ local function fetch_gemini(_key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	local path = gemini_creds_path()
+	local path, from_wsl = gemini_creds_path()
+	if from_wsl then
+		local plain = done
+		done = function(out: SubOutcome)
+			out.wsl = true
+			plain(out)
+		end
+	end
 	local text = if path then read_file_safe(path) else nil
 	local creds = if text then decode_json_safe(text) else nil
 	-- Decode errors are not passed on: their text could quote the file.
@@ -2909,7 +3013,9 @@ SUB_PROVIDERS = {
 					return true
 				end
 			end
-			return false
+			-- No Windows file at all: with a `wsl` setting, the WSL home's hosts.yml.
+			local wsl_hosts = wsl_path(WSL_GH_HOSTS_REL, "copilot")
+			return wsl_hosts ~= nil and path_exists(wsl_hosts)
 		end,
 		fetch = fetch_copilot,
 		parse = parse_copilot,
@@ -3011,7 +3117,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		st.last_err = nil
 		st.last_msg = nil
 		st.hidden = false
-		st.sample = { ok = true, windows = out.windows or {}, blocked = out.blocked, plan = out.plan, observed_ms = now_ms }
+		st.sample = { ok = true, windows = out.windows or {}, blocked = out.blocked, plan = out.plan, wsl = out.wsl, observed_ms = now_ms }
 		if not subs_cfg.seen[p.id] then
 			subs_cfg.seen[p.id] = true
 			pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
@@ -3166,6 +3272,7 @@ end
 -- Reads the config, shell files and key files once, then (un)detects every provider.
 local function detect_credit_providers(): boolean
 	local cfg = load_config()
+	wsl_root = cfg.wsl_root
 	local list: { CreditProvider } = {}
 	local by_id: { [string]: CreditProvider } = {}
 	local wanted: { [string]: boolean } = {}
@@ -3511,8 +3618,9 @@ local function head_row(name: string, logo: string?): WidgetCardRow
 	return { label = name, text = " ", tone = if logo then "head logo-" .. logo else "head" }
 end
 
-local function window_rows(source: string, windows: { Window }, now_ms: number, logo: string?): { WidgetCardRow }
-	local rows: { WidgetCardRow } = { head_row(source, logo or string.lower(source)) }
+-- `tag` marks where the numbers came from ("WSL"), after the name.
+local function window_rows(source: string, windows: { Window }, now_ms: number, logo: string?, tag: string?): { WidgetCardRow }
+	local rows: { WidgetCardRow } = { head_row(if tag then source .. " · " .. tag else source, logo or string.lower(source)) }
 	for _, w in ipairs(windows) do
 		if w.status then
 			table.insert(rows, { label = w.label, text = w.status, tone = "muted" })
@@ -3532,7 +3640,7 @@ local function claude_rows(c: ClaudeSample, now_ms: number): { WidgetCardRow }
 	if not c.ok then
 		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
 	end
-	local rows = window_rows("Claude", claude_windows(c), now_ms)
+	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, if c.wsl then "WSL" else nil)
 	if c.expired then
 		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
 	end
@@ -3553,7 +3661,7 @@ local function sub_rows(p: SubProvider, s: SubSample, now_ms: number): { WidgetC
 	if not s.ok then
 		return { { label = p.name, text = if s.expired then sub_expired_text(p) else "Unavailable", tone = "warn " .. logo } }
 	end
-	local rows = window_rows(p.name, s.windows, now_ms, p.logo)
+	local rows = window_rows(p.name, s.windows, now_ms, p.logo, if s.wsl then "WSL" else nil)
 	-- A note row under the windows: the title row's right side holds the bar's check mark.
 	if s.blocked then
 		table.insert(rows, { label = "Usage limit reached", text = " ", tone = "error" })
@@ -3871,7 +3979,7 @@ local function pickable_section(rows: { WidgetCardRow }, id: string, name: strin
 end
 
 -- One subscription's rows in the card, and what its one-row form shows when the card runs out of rows.
-type CardSection = { id: string, name: string, logo: string, rows: { WidgetCardRow }, windows: { Window }, note: string?, note_tone: string?, observed: number? }
+type CardSection = { id: string, name: string, logo: string, rows: { WidgetCardRow }, windows: { Window }, note: string?, note_tone: string?, observed: number?, tag: string? }
 
 -- The one-row form: the binding window's figures beside the logo, still selectable.
 local function compact_row(sec: CardSection, now_ms: number): WidgetCardRow
@@ -3882,7 +3990,7 @@ local function compact_row(sec: CardSection, now_ms: number): WidgetCardRow
 	local cd = format_countdown(top.resets_at_ms, now_ms)
 	-- A limit reached, an expired login or a failed refresh replaces the countdown.
 	return {
-		label = sec.name .. " · " .. top.label .. " · " .. format_pct_text(top.used_pct :: number),
+		label = sec.name .. (if sec.tag then " · " .. sec.tag else "") .. " · " .. top.label .. " · " .. format_pct_text(top.used_pct :: number),
 		text = sec.note or (if cd then "Resets in " .. cd else " "),
 		tone = gauge_tone(top.used_pct :: number, pace_pct(top, now_ms)) .. " head logo-" .. sec.logo .. (if sec.note_tone then " " .. sec.note_tone else ""),
 	}
@@ -4260,7 +4368,7 @@ local function render_agents(): WidgetView?
 		claude_section = { { label = "Claude", text = waiting, tone = "muted logo-claude" } }
 	end
 	if #claude_section > 0 then
-		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, observed = if c and c.ok then c.observed_ms else nil })
+		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok and c.wsl then "WSL" else nil })
 	end
 
 	local a = latest.agy
@@ -4280,7 +4388,7 @@ local function render_agents(): WidgetView?
 			elseif smp.ok and smp.stale then
 				note, note_tone = "Refresh failed", "warn"
 			end
-			table.insert(sections, { id = p.id, name = p.name, logo = p.logo, rows = sub_rows(p, smp, now_ms), windows = if smp.ok then smp.windows else {}, note = note, note_tone = note_tone, observed = if smp.ok then smp.observed_ms else nil })
+			table.insert(sections, { id = p.id, name = p.name, logo = p.logo, rows = sub_rows(p, smp, now_ms), windows = if smp.ok then smp.windows else {}, note = note, note_tone = note_tone, observed = if smp.ok then smp.observed_ms else nil, tag = if smp.ok and smp.wsl then "WSL" else nil })
 		end
 	end
 
@@ -4911,7 +5019,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 		local c = latest.claude
 		if c and c.ok then
 			local note = if c.expired then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." else nil
-			table.insert(cards, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms))
+			table.insert(cards, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
 		elseif c then
 			table.insert(cards, error_card("claude", "provider-anthropic", "Claude", "Login expired. Sign in again with Claude Code, then refresh.", last_claude_msg))
 		elseif last_claude_err then
@@ -4946,7 +5054,11 @@ local function render_quota_block(cx: BlockCx): BlockView
 			elseif st.last_err then
 				note = "Last refresh failed; showing earlier numbers."
 			end
-			table.insert(cards, quota_card(p.id, p.icon, p.name, smp.windows, smp.observed_ms, note, now_ms, smp.plan))
+			local meta = smp.plan
+			if smp.wsl then
+				meta = if meta then meta .. " · WSL" else "WSL"
+			end
+			table.insert(cards, quota_card(p.id, p.icon, p.name, smp.windows, smp.observed_ms, note, now_ms, meta))
 		elseif st and smp then
 			local title = if smp.expired then sub_expired_text(p) .. ". " .. p.login_hint else "Couldn't fetch usage."
 			table.insert(cards, error_card(p.id, p.icon, p.name, title, st.last_msg))
@@ -5278,6 +5390,15 @@ local function set_detected(name: string, found: boolean)
 	refresh_ui()
 end
 
+-- Claude Code's login file: the Windows one; with a `wsl` setting and none there, the WSL home's (stat only).
+local function claude_creds_found(home: string?): boolean
+	if home and path_exists(home .. PLATFORM.claude_creds_rel) then
+		return true
+	end
+	local wsl_creds = wsl_path(PLATFORM.claude_creds_rel, "claude")
+	return wsl_creds ~= nil and path_exists(wsl_creds)
+end
+
 -- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass). For an enabled Claude,
 -- `security` (no -w, no secret) runs only if its credentials file and binary are both absent.
 detect_once = function()
@@ -5322,15 +5443,16 @@ detect_once = function()
 	end
 
 	local home = home_dir()
+	local claude_login = claude_creds_found(home)
 	if not on.claude then
-		-- No file check, no Keychain lookup, no polling, and no numbers kept.
+		-- No Keychain lookup, no polling, and no numbers kept; the login file is only stat'ed, for the Sources list.
 		set_detected("claude", false)
 		latest.claude = nil
 		last_claude_err = nil
 		if not broken then
 			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
 		end
-	elseif (home and path_exists(home .. PLATFORM.claude_creds_rel)) or find_bin("claude") then
+	elseif claude_login or find_bin("claude") then
 		set_detected("claude", true)
 	elseif not PLATFORM.keychain then
 		set_detected("claude", false)
@@ -5348,7 +5470,7 @@ detect_once = function()
 
 	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
 	local found: { [string]: boolean } = {}
-	found.claude = ((home and path_exists(home .. PLATFORM.claude_creds_rel)) or find_bin("claude")) ~= nil
+	found.claude = claude_login or find_bin("claude") ~= nil
 	found.agy = find_bin("agy") ~= nil
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
