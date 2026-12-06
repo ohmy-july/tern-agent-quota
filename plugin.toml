@@ -1,7 +1,7 @@
 schema = 1
 id = "agent-quota"
 name = "Agent quota & credit"
-version = "0.2.0"
+version = "0.3.0"
 description = "Shows the quota of the coding subscriptions you connect (Claude, Antigravity, Codex, GitHub Copilot, Gemini CLI, Kimi Code, Z.ai, MiniMax) and the credit balance of the API providers you connect (OpenGateway, OpenRouter, your own). Unofficial."
 icon = "gauge"
 host = "host.luau"

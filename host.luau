@@ -1,20 +1,128 @@
 --!strict
 -- Configuration constants. Edit and run `tern plugin reload agent-quota` to apply.
-local CLAUDE_CREDS_REL = "/.claude/.credentials.json"
 local CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 local CLAUDE_BETA_HEADER = "oauth-2025-04-20"
 
 local CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
 local KEYCHAIN_TIMEOUT_MS = 10000
 
--- Tern may be launched from the Dock without the login PATH, so also look in the usual install dirs, those of the
--- common version managers (Volta, Bun, mise, asdf, pnpm, npm's prefix) and every nvm Node (stat checks only).
-local BIN_DIRS_HOME = { "/.local/bin", "/.volta/bin", "/.bun/bin", "/.local/share/mise/shims", "/.asdf/shims", "/Library/pnpm", "/.npm-global/bin" }
-local BIN_DIRS_ABS = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" }
+-- === Per-OS facts ===
+-- Everything that differs between macOS, Linux and Windows lives in this one section, keyed by `tern.runtime.os`;
+-- the code below asks `PLATFORM` and never looks at the OS itself. macOS and Linux share the Unix values. A path
+-- is a home-relative suffix written with `/` (Windows' file APIs and `tern.fs` accept it; `PLATFORM.native` turns
+-- a path into the OS's own separators where it is run as a program).
+--   Verified on a Windows PC: ~/.claude/.credentials.json, ~/.codex, %APPDATA%\GitHub CLI\hosts.yml (gh's config
+--   dir on Windows), ~/.local/bin, %LOCALAPPDATA%\Microsoft\WinGet\Links.
+--   Kept as on Unix, unverified on Windows: ~/.gemini/oauth_creds.json, ~/.config/github-copilot/*.json, the
+--   shell files in `profile_rels`.
+type Platform = {
+	keychain: boolean, -- the macOS login Keychain is a credential store here
+	home_vars: { string }, -- environment variables tried in order for the home directory
+	home_missing: string, -- what a missing home is called in messages
+	path_sep: string, -- separator between PATH entries
+	dir_sep: string, -- the OS's own directory separator
+	exe_suffixes: { string }, -- appended to a program name when looking for it ("" = the bare name)
+	bin_dirs_home: { string }, -- extra program directories under the home directory
+	bin_dirs_env: { { env: string, rel: string } }, -- ... under the directory an environment variable names
+	bin_dirs_abs: { string }, -- ... at absolute paths
+	node_versions_rel: string?, -- under home: one directory per Node version, each with a `bin` (nvm)
+	claude_creds_rel: string, -- Claude Code's credentials file, under home
+	codex_home_rel: string, -- Codex's data directory, under home (CODEX_HOME overrides it)
+	gemini_creds_rel: string, -- Gemini CLI's OAuth file, under home
+	copilot_editor_rels: { string }, -- Copilot editor plugins' token files (apps.json, hosts.json), under home
+	gh_hosts: (home: string) -> { string }, -- GitHub CLI hosts.yml candidates, best first
+	profile_rels: { string }, -- shell files scanned for `[export ]NAME=value` key lines, under home
+	is_abs: (path: string) -> boolean,
+}
+
+local function env_nonempty(name: string): string?
+	local v = tern.getenv(name)
+	if type(v) == "string" and v ~= "" then
+		return v
+	end
+	return nil
+end
+
+local function unix_platform(keychain: boolean): Platform
+	return {
+		keychain = keychain,
+		home_vars = { "HOME" },
+		home_missing = "HOME",
+		path_sep = ":",
+		dir_sep = "/",
+		exe_suffixes = { "" },
+		-- Tern may be launched from the Dock without the login PATH, so also look in the usual install dirs and
+		-- those of the common version managers (Volta, Bun, mise, asdf, pnpm, npm's prefix); every nvm Node too.
+		bin_dirs_home = { "/.local/bin", "/.volta/bin", "/.bun/bin", "/.local/share/mise/shims", "/.asdf/shims", "/Library/pnpm", "/.npm-global/bin" },
+		bin_dirs_env = {},
+		bin_dirs_abs = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" },
+		node_versions_rel = "/.nvm/versions/node",
+		claude_creds_rel = "/.claude/.credentials.json",
+		codex_home_rel = "/.codex",
+		gemini_creds_rel = "/.gemini/oauth_creds.json",
+		copilot_editor_rels = { "/.config/github-copilot/apps.json", "/.config/github-copilot/hosts.json" },
+		gh_hosts = function(home: string): { string }
+			return { home .. "/.config/gh/hosts.yml" }
+		end,
+		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
+		is_abs = function(path: string): boolean
+			return string.sub(path, 1, 1) == "/"
+		end,
+	}
+end
+
+local PLATFORMS: { [string]: Platform } = {
+	macos = unix_platform(true),
+	linux = unix_platform(false),
+	windows = {
+		keychain = false,
+		-- USERPROFILE first: Claude Code, Codex, gh and Gemini CLI keep their files there and ignore HOME on
+		-- Windows. HOME is only a fallback; one in the MSYS form (`/c/Users/x`) is skipped by home_dir.
+		home_vars = { "USERPROFILE", "HOME" },
+		home_missing = "HOME/USERPROFILE",
+		path_sep = ";",
+		dir_sep = "\\",
+		exe_suffixes = { ".exe", ".cmd", ".bat" }, -- .cmd/.bat: npm's shims
+		bin_dirs_home = { "/.local/bin" },
+		bin_dirs_env = {
+			{ env = "LOCALAPPDATA", rel = "/Microsoft/WinGet/Links" },
+			{ env = "APPDATA", rel = "/npm" },
+		},
+		bin_dirs_abs = {},
+		node_versions_rel = nil,
+		claude_creds_rel = "/.claude/.credentials.json",
+		codex_home_rel = "/.codex",
+		gemini_creds_rel = "/.gemini/oauth_creds.json",
+		copilot_editor_rels = { "/.config/github-copilot/apps.json", "/.config/github-copilot/hosts.json" },
+		gh_hosts = function(home: string): { string }
+			local out: { string } = {}
+			local appdata = env_nonempty("APPDATA")
+			if appdata then
+				table.insert(out, appdata .. "/GitHub CLI/hosts.yml")
+			end
+			table.insert(out, home .. "/.config/gh/hosts.yml")
+			return out
+		end,
+		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
+		is_abs = function(path: string): boolean
+			-- `C:\...` or `C:/...`, or a UNC path `\\host\share`.
+			return string.match(path, "^%a:[/\\]") ~= nil or string.sub(path, 1, 2) == "\\\\"
+		end,
+	},
+}
+-- "ios" never runs a host half; anything unknown is treated like Linux.
+local PLATFORM: Platform = PLATFORMS[tern.runtime.os] or PLATFORMS.linux
+
+-- A path with the OS's own separators, for a program that is run (file access takes either form).
+local function native_path(path: string): string
+	if PLATFORM.dir_sep == "/" then
+		return path
+	end
+	return (string.gsub(path, "/", PLATFORM.dir_sep))
+end
+
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 
--- Shell files scanned for `[export ]NAME=value` lines when a key is not in Tern's own environment.
-local PROFILE_RELS = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" }
 -- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
 -- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
 local CONFIG_NAME = "config.json"
@@ -459,9 +567,12 @@ local function refresh_ui()
 end
 
 local function home_dir(): string?
-	local home = tern.getenv("HOME")
-	if type(home) == "string" and home ~= "" then
-		return home
+	for _, var in ipairs(PLATFORM.home_vars) do
+		local home = env_nonempty(var)
+		-- On Windows a HOME like `/c/Users/x` (Git Bash, MSYS) is not a path tern.fs can use.
+		if home and (PLATFORM.dir_sep == "/" or PLATFORM.is_abs(home)) then
+			return home
+		end
 	end
 	return nil
 end
@@ -702,12 +813,12 @@ local function poll_claude()
 	end
 	local home = home_dir()
 	if not home then
-		fail_claude("no_home", "HOME not set; login expired")
+		fail_claude("no_home", PLATFORM.home_missing .. " not set; login expired")
 		return
 	end
 
 	local file_err_key, file_err_msg = "no_creds", "credentials missing or unreadable"
-	local creds_raw, read_err = read_file_safe(home .. CLAUDE_CREDS_REL)
+	local creds_raw, read_err = read_file_safe(home .. PLATFORM.claude_creds_rel)
 	if creds_raw then
 		local token, err_key, err_msg = claude_token_from(creds_raw)
 		if token then
@@ -719,7 +830,7 @@ local function poll_claude()
 		file_err_msg = file_err_msg .. " (" .. tostring(read_err) .. ")"
 	end
 
-	if tern.runtime.os ~= "macos" then
+	if not PLATFORM.keychain then
 		fail_claude(file_err_key, file_err_msg)
 		return
 	end
@@ -880,27 +991,45 @@ local function find_bin(name: string): string?
 	local dirs: { string } = {}
 	local home = home_dir()
 	if home then
-		for _, rel in ipairs(BIN_DIRS_HOME) do
+		for _, rel in ipairs(PLATFORM.bin_dirs_home) do
 			table.insert(dirs, home .. rel)
 		end
-		local ok_list, versions = pcall(tern.fs.list, home .. "/.nvm/versions/node")
-		if ok_list and type(versions) == "table" then
-			for i = #versions, 1, -1 do
-				table.insert(dirs, home .. "/.nvm/versions/node/" .. versions[i] .. "/bin")
+		local versions_rel = PLATFORM.node_versions_rel
+		if versions_rel then
+			local ok_list, versions = pcall(tern.fs.list, home .. versions_rel)
+			if ok_list and type(versions) == "table" then
+				for i = #versions, 1, -1 do
+					table.insert(dirs, home .. versions_rel .. "/" .. versions[i] .. "/bin")
+				end
 			end
 		end
 	end
-	for _, d in ipairs(BIN_DIRS_ABS) do
+	for _, e in ipairs(PLATFORM.bin_dirs_env) do
+		local base = env_nonempty(e.env)
+		if base then
+			table.insert(dirs, base .. e.rel)
+		end
+	end
+	for _, d in ipairs(PLATFORM.bin_dirs_abs) do
 		table.insert(dirs, d)
 	end
-	for d in string.gmatch(tern.getenv("PATH") or "", "[^:]+") do
-		table.insert(dirs, d)
+	for d in string.gmatch(tern.getenv("PATH") or "", "[^" .. PLATFORM.path_sep .. "]+") do
+		if PLATFORM.dir_sep ~= "/" then
+			-- Windows PATH entries may be quoted or end in a backslash.
+			d = string.gsub(d, '^"(.*)"$', "%1")
+			d = string.gsub(d, "[/\\]+$", "")
+		end
+		if d ~= "" then
+			table.insert(dirs, d)
+		end
 	end
 	for _, d in ipairs(dirs) do
-		local p = d .. "/" .. name
-		if path_exists(p) then
-			bin_cache[name] = { path = p, at = now_ms }
-			return p
+		for _, suffix in ipairs(PLATFORM.exe_suffixes) do
+			local p = native_path(d .. "/" .. name .. suffix)
+			if path_exists(p) then
+				bin_cache[name] = { path = p, at = now_ms }
+				return p
+			end
 		end
 	end
 	bin_cache[name] = { path = nil, at = now_ms }
@@ -1911,7 +2040,7 @@ local function codex_home(): string?
 		return env_home
 	end
 	local home = home_dir()
-	return if home then home .. "/.codex" else nil
+	return if home then home .. PLATFORM.codex_home_rel else nil
 end
 
 -- One rate-limit bucket's windows; `prefix` names the bucket when there are several.
@@ -2153,12 +2282,37 @@ local function gh_host(text: string): (string?, string?)
 	return user, token
 end
 
+-- GitHub CLI hosts.yml candidates, best first (empty without a home).
+local function gh_hosts_paths(): { string }
+	local home = home_dir()
+	return if home then PLATFORM.gh_hosts(home) else {}
+end
+
+-- The hosts.yml to read: the first candidate that exists, else the best one.
+local function gh_hosts_path(): string?
+	local cands = gh_hosts_paths()
+	for _, p in ipairs(cands) do
+		if path_exists(p) then
+			return p
+		end
+	end
+	return cands[1]
+end
+
+-- The Copilot editor plugins' token files (apps.json, hosts.json) first, then the GitHub CLI's hosts.yml candidates.
 local function copilot_paths(): { string }
 	local home = home_dir()
 	if not home then
 		return {}
 	end
-	return { home .. "/.config/github-copilot/apps.json", home .. "/.config/github-copilot/hosts.json", home .. "/.config/gh/hosts.yml" }
+	local out: { string } = {}
+	for _, rel in ipairs(PLATFORM.copilot_editor_rels) do
+		table.insert(out, home .. rel)
+	end
+	for _, p in ipairs(gh_hosts_paths()) do
+		table.insert(out, p)
+	end
+	return out
 end
 
 local function copilot_window(label: string, snap: any, reset_ms: number?): Window?
@@ -2217,7 +2371,7 @@ local function copilot_editor_file_token(): string?
 		return nil
 	end
 	local paths = copilot_paths()
-	for i = 1, 2 do
+	for i = 1, #PLATFORM.copilot_editor_rels do
 		local text = if paths[i] then read_file_safe(paths[i]) else nil
 		local tok = if text then copilot_editor_token(text) else nil
 		if tok then
@@ -2252,7 +2406,7 @@ local function copilot_gh_token(done: (string?, string?, string?) -> ())
 		done(nil, nil)
 		return
 	end
-	local path = copilot_paths()[3]
+	local path = gh_hosts_path()
 	local yml = if path then read_file_safe(path) else nil
 	if not yml then
 		done(nil, nil)
@@ -2390,7 +2544,7 @@ local GEMINI_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retriev
 
 local function gemini_creds_path(): string?
 	local home = home_dir()
-	return if home then home .. "/.gemini/oauth_creds.json" else nil
+	return if home then home .. PLATFORM.gemini_creds_rel else nil
 end
 
 local function parse_gemini(body: any): SubOutcome
@@ -3086,17 +3240,17 @@ local function detect_credit_providers(): boolean
 	local profile_paths: { string } = {}
 	local key_paths: { string } = {}
 	if home then
-		for _, rel in ipairs(PROFILE_RELS) do
+		for _, rel in ipairs(PLATFORM.profile_rels) do
 			table.insert(profile_paths, home .. rel)
 		end
 	end
 	for _, f in ipairs(cfg.key_files) do
-		if string.sub(f, 1, 2) == "~/" and home then
-			table.insert(key_paths, home .. string.sub(f, 2))
-		elseif string.sub(f, 1, 1) == "/" then
+		if (string.sub(f, 1, 2) == "~/" or (PLATFORM.dir_sep ~= "/" and string.sub(f, 1, 2) == "~\\")) and home then
+			table.insert(key_paths, home .. "/" .. string.sub(f, 3))
+		elseif PLATFORM.is_abs(f) then
 			table.insert(key_paths, f)
 		else
-			config_warn("key file " .. f .. " must be absolute or start with ~/")
+			config_warn("key file " .. f .. (if PLATFORM.dir_sep == "/" then " must be absolute or start with ~/" else " must be absolute or start with ~/ or ~\\"))
 		end
 	end
 	local profiles = read_env_files(profile_paths, wanted, false)
@@ -5176,9 +5330,9 @@ detect_once = function()
 		if not broken then
 			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
 		end
-	elseif (home and path_exists(home .. CLAUDE_CREDS_REL)) or find_bin("claude") then
+	elseif (home and path_exists(home .. PLATFORM.claude_creds_rel)) or find_bin("claude") then
 		set_detected("claude", true)
-	elseif tern.runtime.os ~= "macos" then
+	elseif not PLATFORM.keychain then
 		set_detected("claude", false)
 	else
 		local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE }
@@ -5194,7 +5348,7 @@ detect_once = function()
 
 	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
 	local found: { [string]: boolean } = {}
-	found.claude = ((home and path_exists(home .. CLAUDE_CREDS_REL)) or find_bin("claude")) ~= nil
+	found.claude = ((home and path_exists(home .. PLATFORM.claude_creds_rel)) or find_bin("claude")) ~= nil
 	found.agy = find_bin("agy") ~= nil
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
