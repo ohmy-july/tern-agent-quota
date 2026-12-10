@@ -429,6 +429,8 @@ local polls: {
 	stale: (observed_ms: number?, now_ms: number) -> boolean,
 	old: (observed_ms: number?, now_ms: number) -> boolean,
 	ago: (observed_ms: number, now_ms: number) -> string,
+	arm: (st: { timer: TimerHandle? }, ms: number, poll: (id: string) -> (), id: string) -> (),
+	resume: (st: { timer: TimerHandle? }, wait: number, poll: (id: string) -> (), id: string) -> (),
 } = {
 	KV = "polls",
 	STALE_MS = 20 * 60 * 1000, -- above every poll interval's backoff ceiling (15 min)
@@ -448,6 +450,8 @@ local polls: {
 	ago = function(_o: number, _n: number): string
 		return ""
 	end,
+	arm = function(_st: { timer: TimerHandle? }, _ms: number, _poll: (id: string) -> (), _id: string) end,
+	resume = function(_st: { timer: TimerHandle? }, _wait: number, _poll: (id: string) -> (), _id: string) end,
 }
 do
 	local raw = kv_get(polls.KV)
@@ -505,6 +509,22 @@ do
 			return string.format("%dh ago", mins // 60)
 		end
 		return string.format("%dd ago", mins // 1440)
+	end
+	-- A registry or credit source's next ask: `st.timer` calls `poll(id)` in `ms` and is cleared when it fires. A
+	-- timer already in the slot is the caller's to cancel.
+	polls.arm = function(st: { timer: TimerHandle? }, ms: number, poll: (id: string) -> (), id: string)
+		st.timer = tern.timer(ms, function()
+			st.timer = nil
+			poll(id)
+		end)
+	end
+	-- A source just found asks when its saved next ask is due (`wait`, from polls.wait), at once when that is now.
+	polls.resume = function(st: { timer: TimerHandle? }, wait: number, poll: (id: string) -> (), id: string)
+		if wait > 0 then
+			polls.arm(st, wait, poll, id)
+		else
+			poll(id)
+		end
 	end
 end
 -- Subscription sources found on this machine; refreshed every DETECT_MS by run_detection.
@@ -1930,10 +1950,7 @@ local function schedule_credit(id: string, st: CreditState)
 	cancel_timer(st.timer)
 	local s = st.sample
 	polls.note("credit:" .. id, st.delay_ms, if s and s.ok then s else nil)
-	st.timer = tern.timer(st.delay_ms, function()
-		st.timer = nil
-		poll_credit(id)
-	end)
+	polls.arm(st, st.delay_ms, poll_credit, id)
 end
 
 poll_credit = function(id: string)
@@ -2069,13 +2086,8 @@ local function set_credit_key(p: CreditProvider, key: string?): boolean
 	if type(saved) == "table" and saved.ok == true and type(saved.observed_ms) == "number" then
 		fresh.sample = saved :: any
 	end
-	if wait > 0 and key ~= "" then
-		fresh.timer = tern.timer(wait, function()
-			fresh.timer = nil
-			poll_credit(p.id)
-		end)
-	elseif key ~= "" then
-		poll_credit(p.id)
+	if key ~= "" then
+		polls.resume(fresh, wait, poll_credit, p.id)
 	end
 	return true
 end
@@ -3228,10 +3240,7 @@ local function schedule_sub(id: string, st: SubState)
 		return
 	end
 	cancel_timer(st.timer)
-	st.timer = tern.timer(st.delay_ms, function()
-		st.timer = nil
-		poll_sub(id)
-	end)
+	polls.arm(st, st.delay_ms, poll_sub, id)
 end
 
 apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
@@ -3372,14 +3381,7 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 		fresh.sample = saved :: any
 		fresh.hidden = false
 	end
-	if wait > 0 then
-		fresh.timer = tern.timer(wait, function()
-			fresh.timer = nil
-			poll_sub(p.id)
-		end)
-	else
-		poll_sub(p.id)
-	end
+	polls.resume(fresh, wait, poll_sub, p.id)
 	return true
 end
 
