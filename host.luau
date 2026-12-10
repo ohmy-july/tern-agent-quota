@@ -248,8 +248,6 @@ type Gate = {
 	keyed: { [string]: boolean },
 	pending: { id: string, until_ms: number }?,
 	managing: boolean,
-	manage_timer: TimerHandle?,
-	touch_manage: () -> (), -- a click that keeps the Sources list open (set with the idle timer, below sources.act)
 }
 local gate: Gate = {
 	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
@@ -275,8 +273,6 @@ local gate: Gate = {
 	keyed = {},
 	pending = nil,
 	managing = false,
-	manage_timer = nil,
-	touch_manage = function() end,
 }
 
 -- A path under the WSL home (`rel` starts with `/`), in Windows form, for source `id`; nil without a `wsl` setting, or
@@ -290,9 +286,6 @@ local function wsl_path(rel: string, id: string): string?
 end
 
 local CLAUDE_POLL_MS = 300 * 1000
--- The hover card shows the Sources list (Manage) this long after the last click on it, then the quotas again. Tern tells
--- a plugin nothing when its card opens or closes, so "the card was closed" can only be approximated by idle time.
-local MANAGE_IDLE_MS = 8 * 1000
 local CLAUDE_BACKOFF_MAX_MS = 900 * 1000
 local CREDIT_BACKOFF_MAX_MS = 900 * 1000
 local CUSTOM_POLL_MS = 300 * 1000
@@ -1517,7 +1510,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		end
 		return { balance = balance, total = total, used = used }, nil
 	end
-	-- `logo` (default: the id) picks one of the bundled logos, which carry Tern's own provider names.
+	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
 	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
 	local ok_logo, has_logo = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/providers/" .. logo .. ".svg")
 	local known = ok_logo and has_logo == true
@@ -5115,36 +5108,6 @@ sources.act = function(row: string, act: string): boolean
 	return true
 end
 
--- Back to the quotas when nobody has clicked in the Sources list for MANAGE_IDLE_MS (not while a Confirm waits).
-do
-	local act_inner = sources.act
-	local function manage_touch()
-		cancel_timer(gate.manage_timer)
-		gate.manage_timer = nil
-		if not gate.managing then
-			return
-		end
-		gate.manage_timer = tern.timer(MANAGE_IDLE_MS, function()
-			gate.manage_timer = nil
-			if unloaded or not gate.managing then
-				return
-			end
-			if gate.pending ~= nil then
-				manage_touch()
-				return
-			end
-			gate.managing = false
-			refresh_ui()
-		end)
-	end
-	sources.act = function(row: string, act: string): boolean
-		local took = act_inner(row, act)
-		manage_touch()
-		return took
-	end
-	gate.touch_manage = manage_touch
-end
-
 -- === Quota Block ===
 -- Built from Tern's own kinds only (no stylesheet), laid out like its usage cards.
 
@@ -5568,7 +5531,6 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	if ev.row ~= "tools" then
 		return nil
 	end
-	gate.touch_manage() -- Used/Left and Refresh on the Sources list count as using it
 	if ev.act == "used" or ev.act == "left" then
 		toggle_display(ev.act)
 		return true
@@ -5586,8 +5548,6 @@ tern.on("unload", function()
 	tick_timer = nil
 	cancel_timer(claude_timer)
 	claude_timer = nil
-	cancel_timer(gate.manage_timer)
-	gate.manage_timer = nil
 	for _, st in pairs(credit_state) do
 		cancel_timer(st.timer)
 		st.timer = nil
