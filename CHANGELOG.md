@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-11
+
+### Added
+
+- **Your own order of the providers.** The *Subscriptions* group and the *API credit* group each take an order of your choosing; the groups stay where they are. In the hover card, a subscription's title row and a provider's credit row show two small arrows at their right end while the pointer is on them: move up, move down (past the next one shown; a group with one source shown has none). In the **Agent quota** block, drag a card to another place in its group. Both save the same order per machine (kv `order` = `{ sub = { ids }, api = { ids } }`), and the card's sections and credit rows, the rows of sources still without numbers, the block's cards and the folding of sections past the card's 32 rows (last first) follow it. Sources not shown keep their places; one connected later goes after the saved ones, in the built-in order; with no saved order nothing changes.
+- With nothing picked for the bar, its subscription is the first in your order that has shown numbers, and its API balance the first provider in your order with money left (before: always Claude, agy, then the others; OpenGateway, OpenRouter, then config providers, which stays the default). A pick still wins.
+
 ## [0.6.2] - 2026-12-11
 
 ### Changed
