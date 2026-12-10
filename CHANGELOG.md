@@ -2,6 +2,20 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-11
+
+### Changed
+
+- The hover card goes back to the quotas by itself 8 seconds after the last click in the Sources list (**Manage**), so a card you close and open again shows the quotas, not the list. It stays on the list while a **Confirm** waits. Tern gives a plugin no event when a card opens or closes, so this is idle time, not the close itself (`MANAGE_IDLE_MS` in `host.luau`).
+
+### Fixed
+
+- After a reload, Claude showed *Fetching usage…* for up to 5 minutes (15 after a rate-limit backoff) even when its login was missing or expired, because it waited for its saved next-ask time with nothing to show. Where the credentials file decides (Windows, Linux, the WSL file), a missing or expired login is now found at once, by a local check without a request, and asked again 5 minutes later. With a valid login nothing changes: the request still waits for its saved time. On macOS the Keychain is still asked when that time comes.
+
+### Internal
+
+- Refactor with no change in behaviour: type annotations that silenced the analyzer's noise (17 type errors left, from 69), shared helpers for kv access, timers, login-file probing, once-per-key error logging and the subscription/credit timer arming, and merged duplicate CSS blocks. `window.luau` builds the OpenGateway icon selectors from one helper.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

@@ -248,6 +248,8 @@ type Gate = {
 	keyed: { [string]: boolean },
 	pending: { id: string, until_ms: number }?,
 	managing: boolean,
+	manage_timer: TimerHandle?,
+	touch_manage: () -> (), -- a click that keeps the Sources list open (set with the idle timer, below sources.act)
 }
 local gate: Gate = {
 	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
@@ -273,6 +275,8 @@ local gate: Gate = {
 	keyed = {},
 	pending = nil,
 	managing = false,
+	manage_timer = nil,
+	touch_manage = function() end,
 }
 
 -- A path under the WSL home (`rel` starts with `/`), in Windows form, for source `id`; nil without a `wsl` setting, or
@@ -286,6 +290,9 @@ local function wsl_path(rel: string, id: string): string?
 end
 
 local CLAUDE_POLL_MS = 300 * 1000
+-- The hover card shows the Sources list (Manage) this long after the last click on it, then the quotas again. Tern tells
+-- a plugin nothing when its card opens or closes, so "the card was closed" can only be approximated by idle time.
+local MANAGE_IDLE_MS = 8 * 1000
 local CLAUDE_BACKOFF_MAX_MS = 900 * 1000
 local CREDIT_BACKOFF_MAX_MS = 900 * 1000
 local CUSTOM_POLL_MS = 300 * 1000
@@ -805,7 +812,7 @@ local function parse_scoped_windows(body: any): { ScopedWindow }
 end
 
 local schedule_claude: () -> ()
-local poll_claude_again: () -> () -- poll_claude, set below it (for an answer dropped after WSL fallback Off)
+local poll_claude_again: (boolean?) -> () -- poll_claude, set below it (for an answer dropped after WSL fallback Off)
 local claude_expired: (err_key: string, msg: string) -> ()
 -- Marks Claude as having answered on this machine (kv `sub_seen`, shared with the registry sources).
 local claude_seen: () -> ()
@@ -951,7 +958,7 @@ end
 
 -- Token from ~/.claude/.credentials.json first, then the macOS login Keychain
 -- (Claude Code's storage on macOS; `security ... -w` prints the JSON to the pipe, never logged).
-local function poll_claude()
+local function poll_claude(local_only: boolean?)
 	if unloaded or claude_in_flight or not detected.claude then
 		return
 	end
@@ -970,7 +977,9 @@ local function poll_claude()
 	if creds_raw then
 		local token, err_key, err_msg = claude_token_from(creds_raw)
 		if token then
-			fetch_claude_usage(token, false)
+			if not local_only then
+				fetch_claude_usage(token, false)
+			end
 			return
 		end
 		file_err_key, file_err_msg = err_key or file_err_key, err_msg or file_err_msg
@@ -986,7 +995,9 @@ local function poll_claude()
 		if wsl_raw then
 			local token, err_key, err_msg = claude_token_from(wsl_raw)
 			if token then
-				fetch_claude_usage(token, true)
+				if not local_only then
+					fetch_claude_usage(token, true)
+				end
 				return
 			end
 			if not creds_raw then
@@ -998,6 +1009,9 @@ local function poll_claude()
 	if not PLATFORM.keychain then
 		claude_expired(file_err_key, file_err_msg)
 		return
+	end
+	if local_only then
+		return -- the Keychain is asked by the timer, not here
 	end
 	claude_in_flight = true
 	local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w" }
@@ -5101,6 +5115,36 @@ sources.act = function(row: string, act: string): boolean
 	return true
 end
 
+-- Back to the quotas when nobody has clicked in the Sources list for MANAGE_IDLE_MS (not while a Confirm waits).
+do
+	local act_inner = sources.act
+	local function manage_touch()
+		cancel_timer(gate.manage_timer)
+		gate.manage_timer = nil
+		if not gate.managing then
+			return
+		end
+		gate.manage_timer = tern.timer(MANAGE_IDLE_MS, function()
+			gate.manage_timer = nil
+			if unloaded or not gate.managing then
+				return
+			end
+			if gate.pending ~= nil then
+				manage_touch()
+				return
+			end
+			gate.managing = false
+			refresh_ui()
+		end)
+	end
+	sources.act = function(row: string, act: string): boolean
+		local took = act_inner(row, act)
+		manage_touch()
+		return took
+	end
+	gate.touch_manage = manage_touch
+end
+
 -- === Quota Block ===
 -- Built from Tern's own kinds only (no stylesheet), laid out like its usage cards.
 
@@ -5524,6 +5568,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	if ev.row ~= "tools" then
 		return nil
 	end
+	gate.touch_manage() -- Used/Left and Refresh on the Sources list count as using it
 	if ev.act == "used" or ev.act == "left" then
 		toggle_display(ev.act)
 		return true
@@ -5541,6 +5586,8 @@ tern.on("unload", function()
 	tick_timer = nil
 	cancel_timer(claude_timer)
 	claude_timer = nil
+	cancel_timer(gate.manage_timer)
+	gate.manage_timer = nil
 	for _, st in pairs(credit_state) do
 		cancel_timer(st.timer)
 		st.timer = nil
@@ -5581,6 +5628,10 @@ local function set_detected(name: string, found: boolean)
 						poll_claude()
 					end
 				end)
+				-- Nothing to show while the saved wait runs: a missing or expired login is known without a request.
+				if latest.claude == nil then
+					poll_claude(true)
+				end
 			else
 				poll_claude()
 			end
