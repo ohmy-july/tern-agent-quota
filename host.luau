@@ -4028,10 +4028,12 @@ end
 
 -- The user's order of the two groups, per machine: kv `order` = { sub = { ids }, api = { ids } }. A group with no
 -- saved list keeps the built-in order (Claude, agy, the registry; the built-in credit providers, then config.json's).
--- An id missing from a saved list (a source connected later) goes after the saved ones, in the built-in order; a saved
--- id that is not known here is skipped. The hover card moves a provider up or down past its visible neighbour (`up`,
--- `down` on the `pin-sub-<id>` / `pin-api-<id>` rows); the block drags its cards (`order-sub`, `order-api`). Both save
--- the whole group, hidden ids included, so a source without numbers keeps its place.
+-- The hover card moves a provider up or down past its visible neighbour (`up`, `down` on the `pin-sub-<id>` /
+-- `pin-api-<id>` rows); the block drags its cards (`order-sub`, `order-api`). Both save the whole group as known at
+-- that moment, hidden ids included: a source without numbers, or one disconnected and connected again, keeps its
+-- saved place. An id the plugin did not know when the list was saved (a provider added to config.json later, or a
+-- source new in a later plugin version) goes after the saved ones, in the built-in order; a saved id that is not
+-- known here is skipped.
 local order: {
 	KV: string,
 	shown: { [string]: { string } },
@@ -4200,14 +4202,15 @@ do
 		end, order.get("api"))
 	end
 
-	-- A move up or down (`step`) or to a position (`index`) within the group, among `visible` (all of the group when
-	-- `id` is not among them). Saves the whole group and redraws; the other group's saved list stays as it is.
+	-- A move up or down (`step`) or to a position (`index`) within the group, among `visible`: what that view showed
+	-- last. An id it did not show (a click on a card drawn before a change) changes nothing; with no view drawn yet in
+	-- this VM, the whole group counts. Saves the whole group and redraws; the other group's saved list stays as it is.
 	order.apply = function(group: string, visible: { string }?, id: string, step: number?, index: number?)
 		local list = order.get(group)
-		local vis = visible or list
-		if not table.find(vis, id) then
-			vis = list
+		if visible and not table.find(visible, id) then
+			return
 		end
+		local vis = visible or list
 		local new = if step then order.move(list, vis, id, step) elseif index then order.move_to(list, vis, id, index) else nil
 		if not new then
 			return
@@ -5567,8 +5570,8 @@ local function render_quota_block(cx: BlockCx): BlockView
 		end
 	end
 
-	-- Each group is one container whose cards can be dragged into another order; the release sends `order-sub` or
-	-- `order-api` (handled in the block's event). Without cards a group has no container.
+	-- A group of two or more cards is one container whose cards can be dragged into another order; the release sends
+	-- `order-sub` or `order-api` (handled in the block's event). A single card stands alone, with its own key.
 	subs = order.arrange(subs, function(n: any): string
 		return n.p.key
 	end, order.get("sub"))
@@ -5586,9 +5589,11 @@ local function render_quota_block(cx: BlockCx): BlockView
 			ids[i] = string.sub(n.p.key, g.skip + 1)
 		end
 		order.shown["block-" .. g.group] = ids
-		if #g.list > 0 then
+		if #g.list > 1 then
 			local box: Node = ui.node("col", { key = "order-" .. g.group, gap = "md", drag = "order-" .. g.group }, g.list)
 			table.insert(cards, box)
+		elseif g.list[1] then
+			table.insert(cards, g.list[1])
 		end
 	end
 
