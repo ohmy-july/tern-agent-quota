@@ -327,6 +327,76 @@
 	top: 4px;
 }
 
+/* Move up / move down (`mv` rows): two small arrows at the right end of a subscription's title row or a credit row,
+   shown while the pointer is on the row, over the check and the text there. The row's pick button is its last one and
+   still covers the rest of the row. The arrows are drawn from borders, like the check; the labels stay for assistive
+   technology. These rules tie with the pick rules above in specificity and come later. (An attached host's older copy
+   of this sheet makes them whole-row buttons under the pick button, which still takes the click.) */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child) {
+	visibility: hidden;
+	position: absolute;
+	z-index: 1;
+	top: auto;
+	bottom: 1px;
+	left: auto;
+	right: 22px;
+	width: 20px;
+	height: 20px;
+	min-width: 0;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border-radius: 6px;
+	background: linear-gradient(var(--pop-bg), var(--pop-bg)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg);
+	font-size: 0;
+	cursor: default;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:nth-last-child(2) {
+	right: 0;
+}
+
+/* On a gauge row the arrows sit beside the text, above the gauge. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'][data-tone~='aq'] .wgc-btn.wgc-plugin-act:not(:last-child) {
+	bottom: 13px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv']:hover .wgc-btn.wgc-plugin-act:not(:last-child) {
+	visibility: visible;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child):hover {
+	background: linear-gradient(color-mix(in srgb, var(--t1) 14%, transparent), color-mix(in srgb, var(--t1) 14%, transparent)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg);
+}
+
+/* A chevron: up for the first button, down for the second. It also undoes the check, which the `picked` rule
+   above puts on every button of that row. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child)::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	right: auto;
+	top: 50%;
+	width: 5px;
+	height: 5px;
+	margin: -1.5px 0 0 -3.5px;
+	border: 0;
+	border-left: 1.5px solid var(--t2);
+	border-top: 1.5px solid var(--t2);
+	transform: rotate(45deg);
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:nth-last-child(2)::after {
+	margin-top: -5px;
+	transform: rotate(225deg);
+}
+
+/* The first row cannot go up, the last cannot go down. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='mv-first'] .wgc-btn.wgc-plugin-act:nth-last-child(3)::after,
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='mv-last'] .wgc-btn.wgc-plugin-act:nth-last-child(2)::after {
+	opacity: 0.35;
+}
+
 
 /* "Subscriptions" and "API credit" over the card's two groups. The first row under "Subscriptions" sits close to it.
    (Its rule must stay after the one for the other subscriptions: they tie.) */

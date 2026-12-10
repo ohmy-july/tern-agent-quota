@@ -4026,6 +4026,220 @@ local function add_tools(rows: { WidgetCardRow })
 	end
 end
 
+-- The user's order of the two groups, per machine: kv `order` = { sub = { ids }, api = { ids } }. A group with no
+-- saved list keeps the built-in order (Claude, agy, the registry; the built-in credit providers, then config.json's).
+-- An id missing from a saved list (a source connected later) goes after the saved ones, in the built-in order; a saved
+-- id that is not known here is skipped. The hover card moves a provider up or down past its visible neighbour (`up`,
+-- `down` on the `pin-sub-<id>` / `pin-api-<id>` rows); the block drags its cards (`order-sub`, `order-api`). Both save
+-- the whole group, hidden ids included, so a source without numbers keeps its place.
+local order: {
+	KV: string,
+	shown: { [string]: { string } },
+	merge: (defaults: { string }, saved: any) -> { string },
+	move: (list: { string }, visible: { string }, id: string, step: number) -> { string }?,
+	move_to: (list: { string }, visible: { string }, id: string, index: number) -> { string }?,
+	arrange: (items: { any }, id_of: (any) -> string, list: { string }) -> { any },
+	get: (group: string) -> { string },
+	credits: () -> { CreditProvider },
+	apply: (group: string, visible: { string }?, id: string, step: number?, index: number?) -> (),
+	buttons: (row: WidgetCardRow, name: string, at: number, count: number) -> (),
+} = {
+	KV = "order",
+	-- What the hover card and the block showed last, per group ("card-sub", "block-api", …): the visible ids a move
+	-- is counted among.
+	shown = {},
+	merge = function(_d: { string }, _s: any): { string }
+		return {}
+	end,
+	move = function(_l: { string }, _v: { string }, _id: string, _step: number): { string }?
+		return nil
+	end,
+	move_to = function(_l: { string }, _v: { string }, _id: string, _index: number): { string }?
+		return nil
+	end,
+	arrange = function(items: { any }, _f: (any) -> string, _l: { string }): { any }
+		return items
+	end,
+	get = function(_g: string): { string }
+		return {}
+	end,
+	credits = function(): { CreditProvider }
+		return {}
+	end,
+	apply = function(_g: string, _v: { string }?, _id: string, _step: number?, _index: number?) end,
+	buttons = function(_r: WidgetCardRow, _n: string, _at: number, _count: number) end,
+}
+do
+	-- The defaults with the saved ids first (strings known in the defaults, each once), then the rest in default order.
+	order.merge = function(defaults: { string }, saved: any): { string }
+		local known: { [string]: boolean } = {}
+		for _, id in ipairs(defaults) do
+			known[id] = true
+		end
+		local out: { string } = {}
+		local used: { [string]: boolean } = {}
+		if type(saved) == "table" then
+			for _, id in ipairs(saved) do
+				if type(id) == "string" and known[id] and not used[id] then
+					used[id] = true
+					table.insert(out, id)
+				end
+			end
+		end
+		for _, id in ipairs(defaults) do
+			if not used[id] then
+				used[id] = true
+				table.insert(out, id)
+			end
+		end
+		return out
+	end
+
+	-- Moves `id` from `from` to `to` (positions in `vis`, the visible ids in list order), then puts it next to the
+	-- visible neighbour it passed: before it going up, after it going down. Hidden ids keep their places.
+	local function place(list: { string }, vis: { string }, id: string, from: number, to: number): { string }?
+		if to == from then
+			return nil
+		end
+		local passed = vis[to]
+		local out = table.clone(list)
+		table.remove(out, table.find(out, id) :: number)
+		local at = table.find(out, passed) :: number
+		table.insert(out, if to < from then at else at + 1, id)
+		return out
+	end
+
+	-- The visible ids that are in the list, each once, in list order.
+	local function visible_in(list: { string }, visible: { string }): { string }
+		local want: { [string]: boolean } = {}
+		for _, id in ipairs(visible) do
+			want[id] = true
+		end
+		local vis: { string } = {}
+		for _, id in ipairs(list) do
+			if want[id] then
+				want[id] = false
+				table.insert(vis, id)
+			end
+		end
+		return vis
+	end
+
+	-- One step up (-1) or down (+1) among the visible ids; nil at an end or for an id that is not visible.
+	order.move = function(list: { string }, visible: { string }, id: string, step: number): { string }?
+		local vis = visible_in(list, visible)
+		local from = table.find(vis, id)
+		if not from then
+			return nil
+		end
+		local to = from + (if step < 0 then -1 else 1)
+		if to < 1 or to > #vis then
+			return nil
+		end
+		return place(list, vis, id, from, to)
+	end
+
+	-- To index `index` (from 0, as a drag reports it) among the visible ids.
+	order.move_to = function(list: { string }, visible: { string }, id: string, index: number): { string }?
+		local vis = visible_in(list, visible)
+		local from = table.find(vis, id)
+		if not from or type(index) ~= "number" or index ~= index then
+			return nil
+		end
+		return place(list, vis, id, from, math.clamp(math.floor(index) + 1, 1, #vis))
+	end
+
+	-- The items in list order (an item whose id is not in the list keeps its turn after them). Stable.
+	order.arrange = function(items: { any }, id_of: (any) -> string, list: { string }): { any }
+		local rank: { [string]: number } = {}
+		for i, id in ipairs(list) do
+			rank[id] = i
+		end
+		local keyed: { { any } } = {}
+		for i, item in ipairs(items) do
+			table.insert(keyed, { rank[id_of(item)] or (#list + i), item })
+		end
+		table.sort(keyed, function(a: { any }, b: { any }): boolean
+			return a[1] < b[1]
+		end)
+		local out: { any } = {}
+		for i, k in ipairs(keyed) do
+			out[i] = k[2]
+		end
+		return out
+	end
+
+	local function defaults(group: string): { string }
+		local ids: { string } = {}
+		if group == "sub" then
+			ids = { "claude", "agy" }
+			for _, p in ipairs(SUB_PROVIDERS) do
+				table.insert(ids, p.id)
+			end
+		else
+			for _, p in ipairs(credit_providers) do
+				table.insert(ids, p.id)
+			end
+		end
+		return ids
+	end
+
+	local function saved(): { [string]: any }
+		local v = kv_get(order.KV)
+		return if type(v) == "table" then v else {}
+	end
+
+	order.get = function(group: string): { string }
+		return order.merge(defaults(group), saved()[group])
+	end
+
+	-- The credit providers in the user's order.
+	order.credits = function(): { CreditProvider }
+		return order.arrange(credit_providers, function(p: CreditProvider): string
+			return p.id
+		end, order.get("api"))
+	end
+
+	-- A move up or down (`step`) or to a position (`index`) within the group, among `visible` (all of the group when
+	-- `id` is not among them). Saves the whole group and redraws; the other group's saved list stays as it is.
+	order.apply = function(group: string, visible: { string }?, id: string, step: number?, index: number?)
+		local list = order.get(group)
+		local vis = visible or list
+		if not table.find(vis, id) then
+			vis = list
+		end
+		local new = if step then order.move(list, vis, id, step) elseif index then order.move_to(list, vis, id, index) else nil
+		if not new then
+			return
+		end
+		local all = saved()
+		local value: { [string]: any } = {}
+		for _, g in ipairs({ "sub", "api" }) do
+			value[g] = if g == group then new elseif type(all[g]) == "table" then all[g] else nil
+		end
+		kv_set(order.KV, value)
+		refresh_ui()
+	end
+
+	-- Move up / Move down before the row's pick button (styles.css finds the pick button as the last one), only when
+	-- the group shows two or more; `mv-first` / `mv-last` dim the arrow that has nowhere to go.
+	order.buttons = function(row: WidgetCardRow, name: string, at: number, count: number)
+		local acts = row.actions
+		if count < 2 or not acts then
+			return
+		end
+		-- A button's label is at most 64 characters: a long name is cut, at a character's start.
+		local cut = math.min(#name, 50)
+		while cut > 0 and cut < #name and string.byte(name, cut + 1) // 64 == 2 do
+			cut -= 1
+		end
+		local short = string.sub(name, 1, cut)
+		table.insert(acts, 1, { id = "up", label = "Move " .. short .. " up" })
+		table.insert(acts, 2, { id = "down", label = "Move " .. short .. " down" })
+		row.tone = (if row.tone then row.tone .. " " else "") .. "mv" .. (if at == 1 then " mv-first" else "") .. (if at == count then " mv-last" else "")
+	end
+end
+
 -- The bar shows one subscription and one API balance. The user picks each in the card, by clicking a subscription's
 -- title row or a provider's credit row.
 local PIN_SUB_KEY = "pin_sub"
@@ -4050,7 +4264,8 @@ local function sub_available(id: string): boolean
 	return sub_visible(id)
 end
 
--- The pinned subscription if it is on this machine, else the first one found (Claude, agy, then the registry).
+-- The pinned subscription if it is on this machine, else the first one found in the user's order (by default Claude,
+-- agy, then the registry).
 local function shown_sub(): string?
 	local pinned = read_pin(PIN_SUB_KEY)
 	if pinned and sub_available(pinned) then
@@ -4058,15 +4273,20 @@ local function shown_sub(): string?
 	end
 	-- Picked by itself only once it has shown numbers here.
 	local c = latest.claude
-	if detected.claude and c and (c.ok or subs_cfg.seen.claude) then
-		return "claude"
-	elseif detected.agy and latest.agy then
-		return "agy"
-	end
-	for _, p in ipairs(SUB_PROVIDERS) do
-		local st = sub_state[p.id]
-		if sub_visible(p.id) and st and st.sample and (st.sample.ok or subs_cfg.seen[p.id]) then
-			return p.id
+	for _, id in ipairs(order.get("sub")) do
+		if id == "claude" then
+			if detected.claude and c and (c.ok or subs_cfg.seen.claude) then
+				return "claude"
+			end
+		elseif id == "agy" then
+			if detected.agy and latest.agy then
+				return "agy"
+			end
+		else
+			local st = sub_state[id]
+			if sub_visible(id) and st and st.sample and (st.sample.ok or subs_cfg.seen[id]) then
+				return id
+			end
 		end
 	end
 	return nil
@@ -4082,12 +4302,13 @@ local function sub_title_name(id: string): string?
 	return if p then p.name else nil
 end
 
--- The pinned provider if it has answered, else the first with money left, else the first that answered.
+-- The pinned provider if it has answered, else the first with money left, else the first that answered (in the
+-- user's order).
 local function shown_api(): CreditProvider?
 	local pinned = read_pin(PIN_API_KEY)
 	local funded: CreditProvider? = nil
 	local first: CreditProvider? = nil
-	for _, p in ipairs(credit_providers) do
+	for _, p in ipairs(order.credits()) do
 		local s = credit_sample(p.id)
 		if s then
 			if p.id == pinned then
@@ -4478,7 +4699,7 @@ do
 
 	-- Connected sources with no numbers to show yet (checking, no subscription, an expired login, an error): one row
 	-- each, so a source the user turned on never just stays invisible. Not selectable for the bar. Subscriptions come
-	-- first, then API credit providers, whose rows look like the other credit rows.
+	-- first, then API credit providers, whose rows look like the other credit rows; each group in the user's order.
 	sources.missing = function(): ({ WidgetCardRow }, { WidgetCardRow })
 		local rows: { WidgetCardRow } = {}
 		local credits: { WidgetCardRow } = {}
@@ -4492,7 +4713,10 @@ do
 				table.insert(into, { label = clip(info.name), text = clip(text), tone = kind .. (tone or "muted") .. logo_word(info) })
 			end
 		end
-		for _, info in ipairs(sources.list) do
+		local subs = order.arrange(sources.list, function(info: SourceInfo): string
+			return info.id
+		end, order.get("sub"))
+		for _, info: SourceInfo in ipairs(subs) do
 			local id = info.id
 			if not (subs_cfg.off[id] and provider(id)) then
 				local shown = false
@@ -4507,7 +4731,7 @@ do
 				add(info, shown)
 			end
 		end
-		for _, p in ipairs(credit_providers) do
+		for _, p in ipairs(order.credits()) do
 			local st = credit_state[p.id]
 			add(credit_info(p), st ~= nil and st.sample ~= nil)
 		end
@@ -4555,19 +4779,40 @@ local function render_agents(): WidgetView?
 		end
 	end
 
+	-- Both groups in the user's order; what each shows is what a move up or down is counted among.
+	sections = order.arrange(sections, function(sec: CardSection): string
+		return sec.id
+	end, order.get("sub")) :: { CardSection }
+	local sub_ids: { string } = {}
+	for i, sec in ipairs(sections) do
+		sub_ids[i] = sec.id
+	end
+	order.shown["card-sub"] = sub_ids
+	local credits = order.credits()
+	local api_ids: { string } = {}
+	for _, p in ipairs(credits) do
+		if credit_sample(p.id) then
+			table.insert(api_ids, p.id)
+		end
+	end
+	order.shown["card-api"] = api_ids
+
 	local credit_rows_all: { WidgetCardRow } = {}
-	for _, p in ipairs(credit_providers) do
+	for _, p in ipairs(credits) do
 		local s = credit_sample(p.id)
 		if s then
 			if #credit_rows_all == 0 then
 				table.insert(credit_rows_all, { label = "API credit", text = " ", tone = "head aq-group aq-split" })
 			end
-			for _, r in ipairs(credit_rows(p, s)) do
+			for i, r in ipairs(credit_rows(p, s)) do
 				if s.ok and polls.stale(s.observed_ms, now_ms) then
 					r.text = r.text .. " · " .. polls.ago(s.observed_ms, now_ms)
 					r.tone = (if r.tone then r.tone .. " " else "") .. "stale"
 				end
 				table.insert(credit_rows_all, pickable(r, "pin-api-" .. p.id, p.name, api ~= nil and api.id == p.id))
+				if i == 1 then
+					order.buttons(r, p.name, table.find(api_ids, p.id) :: number, #api_ids)
+				end
 			end
 		end
 	end
@@ -4609,8 +4854,9 @@ local function render_agents(): WidgetView?
 			local first = if sections[1] then sections[1].rows[1] else waiting[1]
 			first.tone = (if first.tone then first.tone .. " " else "") .. "aq-under"
 		end
-		for _, sec in ipairs(sections) do
+		for i, sec in ipairs(sections) do
 			pickable_section(sec.rows, "pin-sub-" .. sec.id, sec.name, sub == sec.id)
+			order.buttons(sec.rows[1], sec.name, i, #sections)
 			for _, r in ipairs(sec.rows) do
 				table.insert(rows, r)
 			end
@@ -5268,20 +5514,21 @@ end
 local function render_quota_block(cx: BlockCx): BlockView
 	local ui = tern.ui
 	local now_ms = now_epoch_ms()
-	local cards: { Node } = {}
+	-- The subscriptions' cards (keyed by source id), then the credit providers' (`credit-<id>`).
+	local subs: { Node } = {}
 
 	if detected.claude then
 		local c = latest.claude
 		if c and c.ok then
 			local note = if c.expired then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." else nil
-			table.insert(cards, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
+			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
 		elseif c then
-			table.insert(cards, error_card("claude", "provider-anthropic", "Claude", "Login expired. Sign in again with Claude Code, then refresh.", last_claude_msg))
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Login expired. Sign in again with Claude Code, then refresh.", last_claude_msg))
 		elseif last_claude_err then
-			table.insert(cards, error_card("claude", "provider-anthropic", "Claude", "Couldn't fetch usage.", last_claude_msg))
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Couldn't fetch usage.", last_claude_msg))
 		else
 			local text = if claude_delay_ms > CLAUDE_POLL_MS then "Rate limited, retrying later…" else "Fetching usage…"
-			table.insert(cards, loading_card("claude", "provider-anthropic", "Claude", text))
+			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", text))
 		end
 	end
 
@@ -5289,11 +5536,11 @@ local function render_quota_block(cx: BlockCx): BlockView
 		local a = latest.agy
 		if a then
 			local stale = if last_agy_err then "Last refresh failed; showing earlier numbers." else nil
-			table.insert(cards, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms))
+			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms))
 		elseif last_agy_err then
-			table.insert(cards, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", last_agy_msg))
+			table.insert(subs, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", last_agy_msg))
 		else
-			table.insert(cards, loading_card("agy", "provider-google-antigravity", "Antigravity", "Fetching usage…"))
+			table.insert(subs, loading_card("agy", "provider-google-antigravity", "Antigravity", "Fetching usage…"))
 		end
 	end
 
@@ -5313,17 +5560,35 @@ local function render_quota_block(cx: BlockCx): BlockView
 			if smp.wsl then
 				meta = if meta then meta .. " · WSL" else "WSL"
 			end
-			table.insert(cards, quota_card(p.id, p.icon, p.name, smp.windows, smp.observed_ms, note, now_ms, meta))
+			table.insert(subs, quota_card(p.id, p.icon, p.name, smp.windows, smp.observed_ms, note, now_ms, meta))
 		elseif st and smp then
 			local title = if smp.expired then sub_expired_text(p) .. ". " .. p.login_hint else "Couldn't fetch usage."
-			table.insert(cards, error_card(p.id, p.icon, p.name, title, st.last_msg))
+			table.insert(subs, error_card(p.id, p.icon, p.name, title, st.last_msg))
 		end
 	end
 
-	for _, p in ipairs(credit_providers) do
+	-- Each group is one container whose cards can be dragged into another order; the release sends `order-sub` or
+	-- `order-api` (handled in the block's event). Without cards a group has no container.
+	subs = order.arrange(subs, function(n: any): string
+		return n.p.key
+	end, order.get("sub"))
+	local credits: { Node } = {}
+	for _, p in ipairs(order.credits()) do
 		local st = credit_state[p.id]
 		if st then
-			table.insert(cards, credit_card(p, st, now_ms))
+			table.insert(credits, credit_card(p, st, now_ms))
+		end
+	end
+	local cards: { Node } = {}
+	for _, g in ipairs({ { group = "sub", list = subs, skip = 0 }, { group = "api", list = credits, skip = #"credit-" } }) do
+		local ids: { string } = {}
+		for i, n: any in ipairs(g.list) do
+			ids[i] = string.sub(n.p.key, g.skip + 1)
+		end
+		order.shown["block-" .. g.group] = ids
+		if #g.list > 0 then
+			local box: Node = ui.node("col", { key = "order-" .. g.group, gap = "md", drag = "order-" .. g.group }, g.list)
+			table.insert(cards, box)
 		end
 	end
 
@@ -5393,6 +5658,15 @@ tern.block.define("quota", {
 			local row, act = string.match(ev.act, "^src (%S+) (%a+)$")
 			if row and act then
 				sources.act(row, act)
+			end
+		elseif ev.ev == "action" and (ev.act == "order-sub" or ev.act == "order-api") and type(ev.item) == "string" then
+			-- A dragged card: `item` is the container's id, a dot and the card's key; `value` its new index from 0.
+			local group = string.sub(ev.act, 7)
+			local prefix = (if type(ev.id) == "string" then ev.id else "") .. "."
+			local key = if string.sub(ev.item, 1, #prefix) == prefix then string.sub(ev.item, #prefix + 1) else string.match(ev.item, "([^.]+)$")
+			local id = if group == "api" and key then string.match(key, "^credit%-(.+)$") else key
+			if id and type(ev.value) == "number" then
+				order.apply(group, order.shown["block-" .. group], id, nil, ev.value)
 			end
 		elseif ev.ev == "select" then
 			toggle_display(ev.item)
@@ -5524,6 +5798,19 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 			return true
 		elseif api_id then
 			set_pin(PIN_API_KEY, api_id)
+			return true
+		end
+		return nil
+	end
+	if ev.act == "up" or ev.act == "down" then
+		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
+		local api_id = string.match(ev.row, "^pin%-api%-(.+)$")
+		local step = if ev.act == "up" then -1 else 1
+		if sub_id then
+			order.apply("sub", order.shown["card-sub"], sub_id, step, nil)
+			return true
+		elseif api_id then
+			order.apply("api", order.shown["card-api"], api_id, step, nil)
 			return true
 		end
 		return nil
