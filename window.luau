@@ -24,7 +24,7 @@ end
 
 for _, id in ipairs({ "claude", "antigravity", "openrouter" }) do
 	if has("icons/" .. id .. ".svg") then
-		row_logo(id, "icons/" .. id .. ".svg", nil, nil)
+		row_logo(id, "icons/" .. id .. ".svg")
 	end
 end
 
@@ -66,7 +66,21 @@ local function api_logo(id: string, light: string, dark: string?)
 end
 
 if has("icons/openrouter.svg") then
-	api_logo("openrouter", "icons/openrouter.svg", nil)
+	api_logo("openrouter", "icons/openrouter.svg")
+end
+
+-- OpenGateway's icon elements (widget, hover card, block card), as a selector list: each one prefixed and suffixed.
+local OG_ICONS = {
+	".wg[data-widget='agent-quota/credit'] .wg-ico",
+	".wgc[data-widget='agent-quota/credit'] .wgc-ico",
+	"[data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic",
+}
+local function og(prefix: string, suffix: string): string
+	local parts: { string } = {}
+	for _, sel in ipairs(OG_ICONS) do
+		table.insert(parts, prefix .. sel .. suffix)
+	end
+	return table.concat(parts, ", ")
 end
 
 -- OpenGateway has no icon in Tern's set: its logo replaces the generic one in its widget, card and block card.
@@ -74,12 +88,10 @@ if has("icons/opengateway-light.svg") then
 	local dark = if has("icons/opengateway-dark.svg") then "icons/opengateway-dark.svg" else nil
 	row_logo("opengateway", "icons/opengateway-light.svg", dark, "15px auto")
 	api_logo("opengateway", "icons/opengateway-light.svg", dark)
-	local ico = ".wg[data-widget='agent-quota/credit'] .wg-ico, .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
-	table.insert(rules, ico .. " { background: url(icons/opengateway-light.svg) center / contain no-repeat; }")
-	table.insert(rules, ".wg[data-widget='agent-quota/credit'] .wg-ico > *, .wgc[data-widget='agent-quota/credit'] .wgc-ico > *, [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic > * { visibility: hidden; }")
+	table.insert(rules, og("", "") .. " { background: url(icons/opengateway-light.svg) center / contain no-repeat; }")
+	table.insert(rules, og("", " > *") .. " { visibility: hidden; }")
 	if dark then
-		local dark_ico = "[data-theme='dark'] .wg[data-widget='agent-quota/credit'] .wg-ico, [data-theme='dark'] .wgc[data-widget='agent-quota/credit'] .wgc-ico, [data-theme='dark'] [data-surface='plugin.agent-quota.quota'] [data-role='aq-credit-opengateway'] .sf-card-ic"
-		table.insert(rules, dark_ico .. " { background-image: url(" .. dark .. "); }")
+		table.insert(rules, og("[data-theme='dark'] ", "") .. " { background-image: url(" .. dark .. "); }")
 	end
 end
 
@@ -91,7 +103,7 @@ if ok_list and type(names) == "table" then
 		if id and not string.match(id, "%-dark$") then
 			local dark = id .. "-dark.svg"
 			local dark_file = if has("icons/providers/" .. dark) then "icons/providers/" .. dark else nil
-			row_logo(id, "icons/providers/" .. file, dark_file, nil)
+			row_logo(id, "icons/providers/" .. file, dark_file)
 			api_logo(id, "icons/providers/" .. file, dark_file)
 		end
 	end
