@@ -124,6 +124,28 @@ local function native_path(path: string): string
 	return (string.gsub(path, "/", PLATFORM.dir_sep))
 end
 
+-- kv reads and writes never throw: a failed read is nil, a failed write is dropped.
+local function kv_get(key: string): any
+	local ok, v = pcall(tern.kv.get, key)
+	if ok then
+		return v
+	end
+	return nil
+end
+
+local function kv_set(key: string, value: any)
+	pcall(tern.kv.set, key, value)
+end
+
+-- `<id>_api_key` in kv (the Sources list's "paste a key"): a non-empty string, else nil.
+local function kv_api_key(id: string): string?
+	local v = kv_get(id .. "_api_key")
+	if type(v) == "string" and v ~= "" then
+		return v
+	end
+	return nil
+end
+
 -- === WSL (Windows only, opt-in) ===
 -- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
 -- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
@@ -145,12 +167,11 @@ local WSL_OFF_KV = "wsl_off"
 local WSL_FOUND_KV = "wsl_found" -- { distro, home } found by Turn on, used only without a `wsl` key in config.json
 -- `gate.pending.id` of a waiting "turn on" (not a source id shape, so no source can share it).
 local WSL_PENDING_ID = "wsl:fallback"
+local WSL_GH_HOSTS_REL = "/.config/gh/hosts.yml"
 
 local function wsl_is_off(): boolean
-	local ok_kv, raw = pcall(tern.kv.get, WSL_OFF_KV)
-	return ok_kv and raw == true
+	return kv_get(WSL_OFF_KV) == true
 end
-local WSL_GH_HOSTS_REL = "/.config/gh/hosts.yml"
 
 -- The UNC root for a distro and a Linux home, or (nil, why it is invalid).
 local function wsl_root_for(distro: any, home: any): (string?, string?)
@@ -184,8 +205,8 @@ local function wsl_apply(cfg_root: string?, cfg_distro: string?)
 		end
 		return
 	end
-	local ok_kv, raw = pcall(tern.kv.get, WSL_FOUND_KV)
-	if ok_kv and type(raw) == "table" then
+	local raw = kv_get(WSL_FOUND_KV)
+	if type(raw) == "table" then
 		local root = wsl_root_for(raw.distro, raw.home)
 		if root then
 			wsl_root, wsl_distro = root, raw.distro
@@ -373,6 +394,16 @@ type SampleState = {
 
 local latest: SampleState = {}
 
+local function now_epoch_ms(): number
+	return math.floor(os.time() * 1000)
+end
+
+local function cancel_timer(t: TimerHandle?)
+	if t then
+		t:cancel()
+	end
+end
+
 -- Poll bookkeeping that survives a reload (kv `polls`): per source, when it was last asked, when the next ask is due
 -- (its backoff included) and its last good numbers (percentages, amounts, reset times; never a token or key). A
 -- reload shows those numbers and asks only when the next ask is due, so editing or reloading the plugin does not
@@ -411,8 +442,8 @@ local polls: {
 	end,
 }
 do
-	local ok_kv, raw = pcall(tern.kv.get, polls.KV)
-	if ok_kv and type(raw) == "string" then
+	local raw = kv_get(polls.KV)
+	if type(raw) == "string" then
 		local ok_dec, decoded = pcall(tern.json.decode, raw)
 		if ok_dec and type(decoded) == "table" then
 			for id, rec: any in pairs(decoded) do
@@ -428,7 +459,7 @@ do
 		end)
 	end
 	polls.note = function(id: string, delay_ms: number, sample: any?)
-		local now_ms = math.floor(os.time() * 1000)
+		local now_ms = now_epoch_ms()
 		local prev = polls.data[id]
 		polls.data[id] = { at = now_ms, due = now_ms + delay_ms, sample = if sample ~= nil then sample elseif prev then prev.sample else nil }
 		save()
@@ -439,7 +470,7 @@ do
 		if not rec then
 			return 0, nil
 		end
-		local now_ms = math.floor(os.time() * 1000)
+		local now_ms = now_epoch_ms()
 		-- A clock that went backwards, or a due time further out than any backoff, is not trusted.
 		if rec.at > now_ms or rec.due - now_ms > 30 * 60 * 1000 then
 			return 0, rec.sample
@@ -488,8 +519,8 @@ local last_manual_ms = 0
 local DISPLAY_KV_KEY = "display"
 
 local function read_display_mode(): string
-	local ok_kv, val = pcall(tern.kv.get, DISPLAY_KV_KEY)
-	if ok_kv and (val == "used" or val == "left") then
+	local val = kv_get(DISPLAY_KV_KEY)
+	if val == "used" or val == "left" then
 		return val
 	end
 	return "used"
@@ -514,10 +545,6 @@ local function trim(s: string): string
 	local stripped = string.gsub(s, "^%s+", "")
 	stripped = string.gsub(stripped, "%s+$", "")
 	return stripped
-end
-
-local function now_epoch_ms(): number
-	return math.floor(os.time() * 1000)
 end
 
 -- Parse ISO 8601 timestamp (e.g. "2026-11-27T06:00:00Z" or "2026-11-27T06:00:00.253973+00:00")
@@ -783,8 +810,8 @@ local function restore_claude()
 	if not gate.enabled("claude") then
 		return
 	end
-	local ok, raw = pcall(tern.kv.get, CLAUDE_KV_KEY)
-	if not ok or type(raw) ~= "string" then
+	local raw = kv_get(CLAUDE_KV_KEY)
+	if type(raw) ~= "string" then
 		return
 	end
 	local saved = decode_json_safe(raw)
@@ -894,7 +921,6 @@ claude_expired = function(err_key: string, msg: string)
 	refresh_ui()
 	schedule_claude()
 end
-local fail_claude = claude_expired
 
 -- Token from ~/.claude/.credentials.json first, then the macOS login Keychain
 -- (Claude Code's storage on macOS; `security ... -w` prints the JSON to the pipe, never logged).
@@ -908,7 +934,7 @@ local function poll_claude()
 	end
 	local home = home_dir()
 	if not home then
-		fail_claude("no_home", PLATFORM.home_missing .. " not set; login expired")
+		claude_expired("no_home", PLATFORM.home_missing .. " not set; login expired")
 		return
 	end
 
@@ -943,7 +969,7 @@ local function poll_claude()
 	end
 
 	if not PLATFORM.keychain then
-		fail_claude(file_err_key, file_err_msg)
+		claude_expired(file_err_key, file_err_msg)
 		return
 	end
 	claude_in_flight = true
@@ -960,11 +986,11 @@ local function poll_claude()
 				return
 			end
 		end
-		fail_claude(file_err_key, file_err_msg)
+		claude_expired(file_err_key, file_err_msg)
 	end)
 	if not ok then
 		claude_in_flight = false
-		fail_claude(file_err_key, file_err_msg .. "; keychain: " .. tostring(err))
+		claude_expired(file_err_key, file_err_msg .. "; keychain: " .. tostring(err))
 	end
 end
 poll_claude_again = poll_claude
@@ -1596,8 +1622,8 @@ gate.clicks = function(): ({ [string]: any }, { [string]: any })
 	local out: { { [string]: any } } = {}
 	for i, key in ipairs({ "connected", "disconnected" }) do
 		local set: { [string]: any } = {}
-		local ok_kv, raw = pcall(tern.kv.get, key)
-		if ok_kv and type(raw) == "table" then
+		local raw = kv_get(key)
+		if type(raw) == "table" then
 			for id, flag in pairs(raw) do
 				if type(id) == "string" and string.match(id, "^[%w_%-]+$") and (flag == true or type(flag) == "string") then
 					set[string.lower(id)] = flag
@@ -1739,6 +1765,12 @@ local function lookup(maps: { { [string]: string } }, names: { string }): string
 	return nil
 end
 
+-- Whether a variable name is set to a non-empty value in the environment, a shell profile or a key file.
+local function name_set(name: string, profiles: { { [string]: string } }, extra: { { [string]: string } }): boolean
+	local v = tern.getenv(name)
+	return (type(v) == "string" and v ~= "") or lookup(profiles, { name }) ~= nil or lookup(extra, { name }) ~= nil
+end
+
 -- Keys that only exist once a program has run: the user's `key_command`s. They run in the background; their
 -- results are cached and picked up by the next detection pass.
 local KEY_RUN_TIMEOUT_MS = 10000
@@ -1844,8 +1876,8 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 	if from_profile then
 		return from_profile
 	end
-	local ok_kv, kv_val = pcall(tern.kv.get, p.id .. "_api_key")
-	if ok_kv and type(kv_val) == "string" and kv_val ~= "" then
+	local kv_val = kv_api_key(p.id)
+	if kv_val then
 		return kv_val
 	end
 	return lookup(extra, p.env)
@@ -1874,9 +1906,7 @@ local function schedule_credit(id: string, st: CreditState)
 	if unloaded or credit_state[id] ~= st then
 		return
 	end
-	if st.timer then
-		st.timer:cancel()
-	end
+	cancel_timer(st.timer)
 	local s = st.sample
 	polls.note("credit:" .. id, st.delay_ms, if s and s.ok then s else nil)
 	st.timer = tern.timer(st.delay_ms, function()
@@ -1987,9 +2017,7 @@ local function drop_credit(id: string): boolean
 	if not st then
 		return false
 	end
-	if st.timer then
-		st.timer:cancel()
-	end
+	cancel_timer(st.timer)
 	credit_state[id] = nil
 	tern.log.info("agent-quota: " .. id .. " no longer detected")
 	return true
@@ -2057,15 +2085,15 @@ local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, gh_no
 claude_seen = function()
 	if not subs_cfg.seen.claude then
 		subs_cfg.seen.claude = true
-		pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
+		kv_set(subs_cfg.seen_key, subs_cfg.seen)
 	end
 end
 do
 	-- Keys of earlier versions: a remembered `disable` list and a failed gh Keychain read. Never read again.
-	pcall(tern.kv.set, "disable_last", nil)
-	pcall(tern.kv.set, "copilot_gh_keychain_failed", nil)
-	local ok, v = pcall(tern.kv.get, subs_cfg.seen_key)
-	if ok and type(v) == "table" then
+	kv_set("disable_last", nil)
+	kv_set("copilot_gh_keychain_failed", nil)
+	local v = kv_get(subs_cfg.seen_key)
+	if type(v) == "table" then
 		for id, flag in pairs(v) do
 			if type(id) == "string" and flag == true then
 				subs_cfg.seen[id] = true
@@ -2332,10 +2360,8 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 			return
 		end
 		finished = true
-		if guard then
-			guard:cancel()
-			guard = nil
-		end
+		cancel_timer(guard)
+		guard = nil
 		local c = child
 		if c and not exited then
 			stop_child(c)
@@ -2600,8 +2626,8 @@ local function copilot_gh_token(done: (string?, string?, string?, boolean?) -> (
 	end
 	local user, tok = gh_host(yml)
 	local sig = gh_signature(yml, user)
-	local ok_kv, remembered = pcall(tern.kv.get, subs_cfg.gh_none_key)
-	if ok_kv and remembered == sig then
+	local remembered = kv_get(subs_cfg.gh_none_key)
+	if remembered == sig then
 		done(nil, nil)
 		return
 	end
@@ -2702,7 +2728,7 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 					-- ...but after the editor token was rejected, the source still reports that expiry.
 					if fallback.kind == "expired" then
 						if out.remember then
-							pcall(tern.kv.set, subs_cfg.gh_none_key, out.remember)
+							kv_set(subs_cfg.gh_none_key, out.remember)
 						end
 						done(fallback)
 						return
@@ -3197,9 +3223,7 @@ local function schedule_sub(id: string, st: SubState)
 	if unloaded or sub_state[id] ~= st then
 		return
 	end
-	if st.timer then
-		st.timer:cancel()
-	end
+	cancel_timer(st.timer)
 	st.timer = tern.timer(st.delay_ms, function()
 		st.timer = nil
 		poll_sub(id)
@@ -3221,7 +3245,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		st.sample = { ok = true, windows = out.windows or {}, blocked = out.blocked, plan = out.plan, wsl = out.wsl, observed_ms = now_ms }
 		if not subs_cfg.seen[p.id] then
 			subs_cfg.seen[p.id] = true
-			pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
+			kv_set(subs_cfg.seen_key, subs_cfg.seen)
 		end
 		refresh_ui()
 	elseif out.kind == "none" then
@@ -3231,7 +3255,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 			tern.log.info("agent-quota: " .. p.id .. " login found, but no subscription usage to show")
 		end
 		if out.remember then
-			pcall(tern.kv.set, subs_cfg.gh_none_key, out.remember)
+			kv_set(subs_cfg.gh_none_key, out.remember)
 		end
 		st.last_msg = nil
 		local was_shown = not st.hidden
@@ -3323,9 +3347,7 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 		if not st then
 			return false
 		end
-		if st.timer then
-			st.timer:cancel()
-		end
+		cancel_timer(st.timer)
 		sub_state[p.id] = nil
 		tern.log.info("agent-quota: " .. p.id .. " no longer detected")
 		return true
@@ -3486,13 +3508,11 @@ local function detect_credit_providers(): boolean
 				keyname[gid] = "key_command"
 			end
 			for _, name in ipairs(p.env) do
-				local v = tern.getenv(name)
-				if not keyname[gid] and ((type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name })) then
+				if not keyname[gid] and name_set(name, profiles, extra) then
 					keyname[gid] = name
 				end
 			end
-			local ok_kv, kv_val = pcall(tern.kv.get, p.id .. "_api_key")
-			if not keyname[gid] and ok_kv and type(kv_val) == "string" and kv_val ~= "" then
+			if not keyname[gid] and kv_api_key(p.id) then
 				keyname[gid] = "kv " .. p.id .. "_api_key"
 			end
 			if set_credit_key(p, nil) then
@@ -3511,8 +3531,7 @@ local function detect_credit_providers(): boolean
 			-- Which name it came from, for the Sources line (never the value).
 			keyname[gid] = if command_values[p.id] then "key_command" else p.env[1]
 			for _, name in ipairs(p.env) do
-				local v = tern.getenv(name)
-				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) then
+				if name_set(name, profiles, extra) then
 					keyname[gid] = if command_values[p.id] then "key_command" else name
 					break
 				end
@@ -3548,8 +3567,7 @@ local function detect_credit_providers(): boolean
 				return found
 			end
 		end
-		local ok_kv, kv_val = pcall(tern.kv.get, id .. "_api_key")
-		return if ok_kv and type(kv_val) == "string" and kv_val ~= "" then kv_val else nil
+		return kv_api_key(id)
 	end
 	if sub_dropped then
 		changed = true
@@ -3559,13 +3577,11 @@ local function detect_credit_providers(): boolean
 		local id = sk.sub.id
 		if off[id] then
 			for _, name in ipairs(sk.env) do
-				local v = tern.getenv(name)
-				if (type(v) == "string" and v ~= "") or lookup(profiles, { name }) or lookup(extra, { name }) then
+				if name_set(name, profiles, extra) then
 					keyed[id] = true
 				end
 			end
-			local ok_kv, kv_val = pcall(tern.kv.get, id .. "_api_key")
-			if ok_kv and type(kv_val) == "string" and kv_val ~= "" then
+			if kv_api_key(id) then
 				keyed[id] = true
 			end
 		else
@@ -3893,8 +3909,8 @@ local HISTORY_MAX = 120
 type History = { at: number, values: { number } }
 
 local function load_history(): { [string]: History }
-	local ok, raw = pcall(tern.kv.get, HISTORY_KV_KEY)
-	if ok and type(raw) == "string" then
+	local raw = kv_get(HISTORY_KV_KEY)
+	if type(raw) == "string" then
 		local decoded = decode_json_safe(raw)
 		if type(decoded) == "table" then
 			return decoded :: any
@@ -3904,6 +3920,12 @@ local function load_history(): { [string]: History }
 end
 
 local history: { [string]: History } = load_history()
+
+local function save_history()
+	pcall(function()
+		tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
+	end)
+end
 
 local function record(id: string, windows: { Window }, observed_ms: number): boolean
 	local top = binding_window(windows)
@@ -3960,9 +3982,7 @@ local function record_history()
 		changed = record("agents", all, newest) or changed
 	end
 	if changed then
-		pcall(function()
-			tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
-		end)
+		save_history()
 	end
 end
 
@@ -3999,12 +4019,12 @@ local PIN_SUB_KEY = "pin_sub"
 local PIN_API_KEY = "pin_api"
 
 local function read_pin(key: string): string?
-	local ok, v = pcall(tern.kv.get, key)
-	return if ok and type(v) == "string" then v else nil
+	local v = kv_get(key)
+	return if type(v) == "string" then v else nil
 end
 
 local function set_pin(key: string, value: string)
-	pcall(tern.kv.set, key, value)
+	kv_set(key, value)
 	refresh_ui()
 end
 
@@ -4829,7 +4849,7 @@ local function toggle_display(mode: string?)
 		return
 	end
 	display_mode = next_mode
-	pcall(tern.kv.set, DISPLAY_KV_KEY, next_mode)
+	kv_set(DISPLAY_KV_KEY, next_mode)
 	refresh_ui()
 end
 
@@ -4844,7 +4864,7 @@ local function refresh_now()
 		last_manual_ms = now_ms
 		expire_key_runs()
 		-- Refresh asks Copilot again with the GitHub CLI's token even after a "no Copilot" answer.
-		pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
+		kv_set(subs_cfg.gh_none_key, nil)
 		subs_cfg.gh_block = nil
 		table.clear(bin_cache)
 		detect_once()
@@ -4877,44 +4897,42 @@ sources.act = function(row: string, act: string): boolean
 		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id]
 		connected[id] = if not connect then nil elseif custom then gate.hosts[id] else true
 		disconnected[id] = if connect then nil else true
-		pcall(tern.kv.set, "connected", connected)
-		pcall(tern.kv.set, "disconnected", disconnected)
+		kv_set("connected", connected)
+		kv_set("disconnected", disconnected)
 	end
 	-- Disconnect: what the source left behind goes, and work still in flight is stopped or its answer dropped
 	-- (callbacks check that the source is still detected; detection then drops its state and timers).
 	local function forget_source(id: string)
 		if read_pin(PIN_SUB_KEY) == id then
-			pcall(tern.kv.set, PIN_SUB_KEY, nil)
+			kv_set(PIN_SUB_KEY, nil)
 		end
 		if subs_cfg.seen[id] then
 			subs_cfg.seen[id] = nil
-			pcall(tern.kv.set, subs_cfg.seen_key, subs_cfg.seen)
+			kv_set(subs_cfg.seen_key, subs_cfg.seen)
 		end
 		if history[id] then
 			history[id] = nil
-			pcall(function()
-				tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
-			end)
+			save_history()
 		end
 		command_values[id] = nil
 		command_runs[id] = nil
 		polls.drop(id)
 		polls.drop("run:" .. id)
 		if id == "claude" then
-			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+			kv_set(CLAUDE_KV_KEY, nil)
 			latest.claude = nil
 		elseif id == "codex" and codex_proc.child then
 			stop_child(codex_proc.child)
 			codex_proc.child = nil
 		elseif id == "copilot" then
-			pcall(tern.kv.set, subs_cfg.gh_none_key, nil)
+			kv_set(subs_cfg.gh_none_key, nil)
 			subs_cfg.gh_block = nil
 		end
 		-- An API credit provider: its pick, saved balance and key_command result.
 		for _, cp in ipairs(credit_providers) do
 			if string.lower(cp.id) == id then
 				if read_pin(PIN_API_KEY) == cp.id then
-					pcall(tern.kv.set, PIN_API_KEY, nil)
+					kv_set(PIN_API_KEY, nil)
 				end
 				polls.drop("credit:" .. cp.id)
 				polls.drop("run:" .. cp.id)
@@ -4941,9 +4959,9 @@ sources.act = function(row: string, act: string): boolean
 	local function wsl_turn_off(): boolean
 		-- `wsl_off` only matters with a `wsl` key; the found home is forgotten either way.
 		if wsl_configured ~= nil then
-			pcall(tern.kv.set, WSL_OFF_KV, true)
+			kv_set(WSL_OFF_KV, true)
 		end
-		pcall(tern.kv.set, WSL_FOUND_KV, nil)
+		kv_set(WSL_FOUND_KV, nil)
 		wsl_root, wsl_distro, wsl_note = nil, nil, nil
 		tern.log.info("agent-quota: WSL fallback off")
 		local dropped_history = false
@@ -4952,7 +4970,7 @@ sources.act = function(row: string, act: string): boolean
 		if claude_wsl then
 			latest.claude = nil
 			last_claude_err = nil
-			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+			kv_set(CLAUDE_KV_KEY, nil)
 			if history.claude then
 				history.claude = nil
 				dropped_history = true
@@ -4970,9 +4988,7 @@ sources.act = function(row: string, act: string): boolean
 			end
 		end
 		if dropped_history then
-			pcall(function()
-				tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
-			end)
+			save_history()
 		end
 		return claude_wsl
 	end
@@ -5017,12 +5033,12 @@ sources.act = function(row: string, act: string): boolean
 			return true
 		end
 		-- A just-made Turn on is not overridden by an old Off.
-		pcall(tern.kv.set, WSL_OFF_KV, nil)
+		kv_set(WSL_OFF_KV, nil)
 		wsl_apply(cur.wsl_root, cur.wsl_distro)
 		if wsl_configured == nil then
 			local found, why = wsl_discover()
 			if found then
-				pcall(tern.kv.set, WSL_FOUND_KV, { distro = found.distro, home = found.home })
+				kv_set(WSL_FOUND_KV, { distro = found.distro, home = found.home })
 				wsl_apply(nil, nil)
 			else
 				wsl_note = why
@@ -5090,12 +5106,8 @@ local function keyed(node: any, key: string): any
 end
 
 local function level_tone(used_pct: number): string?
-	if used_pct >= ERROR_PCT then
-		return "error"
-	elseif used_pct >= WARN_PCT then
-		return "warning"
-	end
-	return nil
+	local tone = widget_tone_for_pct(used_pct)
+	return if tone == "warn" then "warning" else tone
 end
 
 -- One window: its name and percentage (left) and the reset (right) above a full-width meter.
@@ -5399,10 +5411,8 @@ schedule_claude = function()
 	if unloaded or not detected.claude then
 		return
 	end
-	if claude_timer then
-		claude_timer:cancel()
-		claude_timer = nil
-	end
+	cancel_timer(claude_timer)
+	claude_timer = nil
 	polls.note("claude", claude_delay_ms, nil)
 	claude_timer = tern.timer(claude_delay_ms, function()
 		claude_timer = nil
@@ -5521,33 +5531,21 @@ end)
 tern.on("unload", function()
 	unloaded = true
 	quota_blocks = {}
-	if tick_timer then
-		tick_timer:cancel()
-		tick_timer = nil
-	end
-	if claude_timer then
-		claude_timer:cancel()
-		claude_timer = nil
-	end
+	cancel_timer(tick_timer)
+	tick_timer = nil
+	cancel_timer(claude_timer)
+	claude_timer = nil
 	for _, st in pairs(credit_state) do
-		if st.timer then
-			st.timer:cancel()
-			st.timer = nil
-		end
+		cancel_timer(st.timer)
+		st.timer = nil
 	end
-	if agy_timer then
-		agy_timer:cancel()
-		agy_timer = nil
-	end
-	if detect_timer then
-		detect_timer:cancel()
-		detect_timer = nil
-	end
+	cancel_timer(agy_timer)
+	agy_timer = nil
+	cancel_timer(detect_timer)
+	detect_timer = nil
 	for _, st in pairs(sub_state) do
-		if st.timer then
-			st.timer:cancel()
-			st.timer = nil
-		end
+		cancel_timer(st.timer)
+		st.timer = nil
 	end
 	if codex_proc.child then
 		stop_child(codex_proc.child)
@@ -5556,12 +5554,6 @@ tern.on("unload", function()
 end)
 
 -- === Detection ===
-
-local function cancel_timer(t: TimerHandle?)
-	if t then
-		t:cancel()
-	end
-end
 
 -- Starts polling a newly found source; drops samples/errors/timers of a vanished one.
 local function set_detected(name: string, found: boolean)
@@ -5661,9 +5653,7 @@ detect_once = function()
 		end
 	end
 	if pruned then
-		pcall(function()
-			tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
-		end)
+		save_history()
 		refresh_ui()
 	end
 	for id in pairs(gate.ids) do
@@ -5680,7 +5670,7 @@ detect_once = function()
 		latest.claude = nil
 		last_claude_err = nil
 		if not broken then
-			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+			kv_set(CLAUDE_KV_KEY, nil)
 		end
 	elseif claude_login or find_bin("claude") then
 		set_detected("claude", true)
@@ -5717,9 +5707,7 @@ local function run_detection()
 		return
 	end
 	detect_once()
-	if detect_timer then
-		detect_timer:cancel()
-	end
+	cancel_timer(detect_timer)
 	detect_timer = tern.timer(DETECT_MS, function()
 		detect_timer = nil
 		run_detection()
