@@ -1,7 +1,11 @@
 /* Gauges in this plugin's hover cards. Cards only take text rows, so host.luau puts the numbers in each
  * row's tone ("aq p38 t60 warn") and these rules draw them. Theme variables only. */
+/* Long cards scroll as a whole. The rows must not scroll on their own: that would clip the header controls. */
 .wgc[data-widget^='agent-quota/'] {
 	width: 340px;
+	max-height: calc(100vh - 80px) !important;
+	overflow-x: hidden;
+	overflow-y: auto;
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='aq'] {
@@ -57,14 +61,6 @@
 	border-radius: 1px;
 	background: var(--t2);
 }
-
-/* Long cards scroll as a whole. The rows must not scroll on their own: that would clip the header controls. */
-.wgc[data-widget^='agent-quota/'] {
-	max-height: calc(100vh - 80px) !important;
-	overflow-x: hidden;
-	overflow-y: auto;
-}
-
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='warn'] {
 	--aq-color: var(--warn);
@@ -296,6 +292,8 @@
 	/* The popover colour is slightly see-through: layered, nothing shows through it. */
 	background: linear-gradient(var(--pop-bg), var(--pop-bg)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg);
 	box-shadow: 0 1px 0 var(--l2);
+	/* The first row (Used | Left, refresh) sits at the right of the card's header. */
+	padding-right: 140px;
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-rows {
@@ -310,11 +308,6 @@
 	order: -2;
 	flex: none;
 	height: 37px;
-}
-
-/* The first row (Used | Left, refresh) sits at the right of the card's header. */
-.wgc[data-widget^='agent-quota/'] .wgc-head {
-	padding-right: 140px;
 }
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='tools'] {
