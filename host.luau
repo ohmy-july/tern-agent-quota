@@ -127,11 +127,29 @@ end
 -- === WSL (Windows only, opt-in) ===
 -- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
 -- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
--- through `\\wsl.localhost\<distro>`. The distro and home are given, never discovered; nothing is run (no wsl.exe, no
+-- through `\\wsl.localhost\<distro>`. The distro and home are given in config.json, or found once after Turn on + Confirm
+-- (see below, by trying the usual distro names); never otherwise. Nothing is run (no wsl.exe, no
 -- binary inside WSL). Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
 -- looked at when the Windows file is missing (Claude: or gives no usable token). Read only: no token is written
--- back or refreshed. `wsl_root` stays nil without the key, so no code path below touches a WSL path then.
+-- back or refreshed. `wsl_root` stays nil until a valid key or a found home turns it on, so no code path below touches a WSL path before then.
+-- On Windows the Sources list has a "WSL fallback" row (On/Off), config or not. With a valid `wsl` key, that key wins:
+-- default on, Off is kv `wsl_off`, `wsl_root` is then nil too, and `wsl_configured` keeps the root to turn it on again.
+-- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a login file (wsl_discover,
+-- only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
 local wsl_root: string? = nil
+local wsl_configured: string? = nil
+local wsl_distro: string? = nil
+local wsl_cfg_distro: string? = nil -- the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
+local wsl_note: string? = nil -- why the last Turn on found nothing (shown on the row; memory only)
+local WSL_OFF_KV = "wsl_off"
+local WSL_FOUND_KV = "wsl_found" -- { distro, home } found by Turn on, used only without a `wsl` key in config.json
+-- `gate.pending.id` of a waiting "turn on" (not a source id shape, so no source can share it).
+local WSL_PENDING_ID = "wsl:fallback"
+
+local function wsl_is_off(): boolean
+	local ok_kv, raw = pcall(tern.kv.get, WSL_OFF_KV)
+	return ok_kv and raw == true
+end
 local WSL_GH_HOSTS_REL = "/.config/gh/hosts.yml"
 
 -- The UNC root for a distro and a Linux home, or (nil, why it is invalid).
@@ -150,6 +168,29 @@ local function wsl_root_for(distro: any, home: any): (string?, string?)
 	local trimmed = string.gsub(home, "/+$", "")
 	local rest = string.gsub(trimmed, "/+", "\\")
 	return "\\\\wsl.localhost\\" .. distro .. rest, nil
+end
+
+-- The effective WSL root and distro: `wsl_configured` (from config.json) unless Off; without it the one found by Turn on.
+local function wsl_apply(cfg_root: string?, cfg_distro: string?)
+	wsl_configured = cfg_root
+	wsl_cfg_distro = if cfg_root ~= nil then cfg_distro else nil
+	wsl_root, wsl_distro = nil, nil
+	if not PLATFORM.wsl then
+		return
+	end
+	if cfg_root ~= nil then
+		if not wsl_is_off() then
+			wsl_root, wsl_distro = cfg_root, cfg_distro
+		end
+		return
+	end
+	local ok_kv, raw = pcall(tern.kv.get, WSL_FOUND_KV)
+	if ok_kv and type(raw) == "table" then
+		local root = wsl_root_for(raw.distro, raw.home)
+		if root then
+			wsl_root, wsl_distro = root, raw.distro
+		end
+	end
 end
 
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
@@ -710,6 +751,7 @@ local function parse_scoped_windows(body: any): { ScopedWindow }
 end
 
 local schedule_claude: () -> ()
+local poll_claude_again: () -> () -- poll_claude, set below it (for an answer dropped after WSL fallback Off)
 local claude_expired: (err_key: string, msg: string) -> ()
 -- Marks Claude as having answered on this machine (kv `sub_seen`, shared with the registry sources).
 local claude_seen: () -> ()
@@ -765,6 +807,16 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 	}, function(res)
 		claude_in_flight = false
 		if unloaded or not detected.claude then
+			return
+		end
+		-- Asked with the WSL login, which was turned off meanwhile: the answer is dropped.
+		if from_wsl and wsl_root == nil then
+			-- Asked again at once (not past a rate-limit backoff), so the card does not wait for the next poll.
+			if claude_delay_ms <= CLAUDE_POLL_MS then
+				poll_claude_again()
+			else
+				schedule_claude()
+			end
 			return
 		end
 		local cb_now = now_epoch_ms()
@@ -915,6 +967,7 @@ local function poll_claude()
 		fail_claude(file_err_key, file_err_msg .. "; keychain: " .. tostring(err))
 	end
 end
+poll_claude_again = poll_claude
 
 -- === Antigravity (agy) ===
 
@@ -1033,6 +1086,44 @@ end
 local function path_exists(path: string): boolean
 	local ok, exists = pcall(tern.fs.exists, path)
 	return ok and exists == true
+end
+
+-- Turn on without a valid `wsl` key (only after Confirm). The root `\\wsl.localhost` cannot be listed on Windows, so a
+-- short fixed list of the usual distro names is probed (`<name>\home`, which starts a stopped distro): the (distro,
+-- home) whose home has a known login file (stat only; nothing is read here). Exactly one is used; several or none are
+-- not guessed. Nothing is run.
+local WSL_DISTRO_NAMES = {
+	"Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04", "Ubuntu-20.04", "Debian", "kali-linux",
+	"openSUSE-Tumbleweed", "openSUSE-Leap-15.6", "archlinux", "FedoraLinux-42",
+}
+local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.gemini/oauth_creds.json", WSL_GH_HOSTS_REL }
+local function wsl_discover(): ({ distro: string, home: string }?, string?)
+	local hits: { { distro: string, home: string } } = {}
+	for _, d in ipairs(WSL_DISTRO_NAMES) do
+		if wsl_root_for(d, "/home/x") then
+			local ok_h, homes = pcall(tern.fs.list, "\\\\wsl.localhost\\" .. d .. "\\home")
+			if ok_h and type(homes) == "table" then
+				for _, h in ipairs(homes) do
+					if type(h) == "string" and h ~= "." and h ~= ".." then
+						local home = "/home/" .. h
+						local root = wsl_root_for(d, home)
+						if root then
+							for _, rel in ipairs(WSL_LOGIN_RELS) do
+								if path_exists(root .. (string.gsub(rel, "/", "\\"))) then
+									table.insert(hits, { distro = d, home = home })
+									break
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if #hits == 1 then
+		return hits[1], nil
+	end
+	return nil, if #hits > 1 then "Several WSL homes found; set wsl in config.json" else "No WSL login found; set wsl in config.json if your distro has another name"
 end
 
 -- Where a CLI is found, by name: a hit is kept while the file is still there, a miss for 10 minutes (Refresh forgets
@@ -1251,6 +1342,14 @@ local function config_warn(msg: string)
 	end
 end
 
+-- Same once-only rule, at info level: a note, not a problem.
+local function config_note(msg: string)
+	if not config_warned[msg] then
+		config_warned[msg] = true
+		tern.log.info("agent-quota: config " .. msg)
+	end
+end
+
 local function valid_env_name(name: any): boolean
 	return type(name) == "string" and string.match(name, "^[%a_][%w_]*$") ~= nil
 end
@@ -1359,6 +1458,7 @@ type Config = {
 	key_command: { [string]: { string } },
 	key_files: { string },
 	wsl_root: string?, -- `wsl` setting: the UNC root of the WSL home (Windows only; see WSL)
+	wsl_distro: string?, -- its distro name (for the Sources row)
 	extra_env: { [string]: { string } },
 	providers: { CreditProvider },
 	on: { [string]: boolean }, -- subscription sources turned on (gate.scan: every config file, merged, fail-closed)
@@ -1527,13 +1627,15 @@ local function load_config(): Config
 			cfg.key_files = string_list(raw.key_files)
 			if raw.wsl ~= nil then
 				if not PLATFORM.wsl then
-					config_warn(path .. ": wsl is only used on Windows; ignored")
+					-- Info only: a config shared between machines is fine.
+					config_note(path .. ": wsl is only used on Windows; ignored")
 				elseif type(raw.wsl) ~= "table" then
 					config_warn(path .. ": wsl must be an object with distro and home; skipped")
 				else
 					local root, why = wsl_root_for(raw.wsl.distro, raw.wsl.home)
 					if root then
 						cfg.wsl_root = root
+						cfg.wsl_distro = raw.wsl.distro
 					else
 						config_warn(path .. ": wsl skipped: " .. tostring(why))
 					end
@@ -3194,6 +3296,11 @@ poll_sub = function(id: string)
 		if unloaded or sub_state[id] ~= st then
 			return
 		end
+		-- Asked with a WSL login (Claude's is dropped in fetch_claude_usage) that was turned off meanwhile.
+		if out.wsl and wsl_root == nil then
+			schedule_sub(id, st)
+			return
+		end
 		apply_sub_outcome(p, st, out)
 		local smp = st.sample
 		polls.note(id, st.delay_ms, if smp and smp.ok then smp else nil)
@@ -3272,7 +3379,7 @@ end
 -- Reads the config, shell files and key files once, then (un)detects every provider.
 local function detect_credit_providers(): boolean
 	local cfg = load_config()
-	wsl_root = cfg.wsl_root
+	wsl_apply(cfg.wsl_root, cfg.wsl_distro)
 	local list: { CreditProvider } = {}
 	local by_id: { [string]: CreditProvider } = {}
 	local wanted: { [string]: boolean } = {}
@@ -4020,7 +4127,7 @@ end
 -- (gate.keyed / gate.keyname). Connect asks to Confirm with a line saying what the source reads, runs and sends; only
 -- Confirm (while that Connect is pending, at most 60 s) writes kv `connected`. Disconnect writes kv `disconnected`
 -- and forgets the source's numbers, history, pin and "seen" mark. Row ids: `src-head` (Done), `src-sum` (Manage),
--- `src:<id>` (Connect, Disconnect), `ask:<id>` (Confirm, Cancel).
+-- `src:<id>` (Connect, Disconnect), `ask:<id>` (Confirm, Cancel); `src-wsl`, `src-wsl-ask` (the WSL fallback row).
 type SourceInfo = { id: string, name: string, logo: string?, does: string, credit: boolean? }
 local sources: {
 	list: { SourceInfo },
@@ -4297,6 +4404,30 @@ do
 		end
 		if listed == 0 then
 			table.insert(rows, 2, { label = "No logins or API keys detected", text = " ", tone = "muted src-note" })
+		end
+		-- Windows only: one row, On or Off (default off without a `wsl` key in config.json). Not a source: no Disconnect, no
+		-- history.
+		if PLATFORM.wsl then
+			local on = wsl_root ~= nil
+			table.insert(rows, { label = "WSL", text = " ", tone = "src-group" })
+			table.insert(rows, {
+				id = "src-wsl",
+				label = "WSL fallback",
+				text = if on then "On · " .. clip(wsl_distro or "") elseif wsl_note then clip(wsl_note) else "Off",
+				tone = if on then "src ok" elseif wsl_note then "src warn" else "src muted",
+				actions = if on then { { id = "disable", label = "Turn off" } } elseif not pending_for(WSL_PENDING_ID) then { { id = "enable", label = "Turn on" } } else nil,
+			})
+			if pending_for(WSL_PENDING_ID) then
+				table.insert(rows, {
+					id = "src-wsl-ask",
+					label = if wsl_configured ~= nil
+						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " when Windows has none; this may start that distro.")
+						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there.",
+					text = " ",
+					tone = "src-ask",
+					actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
+				})
+			end
 		end
 		return rows
 	end
@@ -4738,8 +4869,8 @@ local function refresh_now()
 	refresh_ui()
 end
 
--- The Sources buttons (hover card and block). Rows: `src-head` (Done), `src-sum` (Manage), `src-<id>` (Connect,
--- Disconnect), `src-<id>-ok` (Confirm, Cancel). Returns true when it took the click.
+-- The Sources buttons (hover card and block). Rows: `src-head` (Done), `src-sum` (Manage), `src:<id>` (Connect,
+-- Disconnect), `ask:<id>` (Confirm, Cancel), `src-wsl` (Turn on, Turn off), `src-wsl-ask` (Confirm, Cancel). Returns true when it took the click.
 sources.act = function(row: string, act: string): boolean
 	local function save_clicks(id: string, connect: boolean)
 		local connected, disconnected = gate.clicks()
@@ -4793,8 +4924,116 @@ sources.act = function(row: string, act: string): boolean
 			end
 		end
 	end
+	-- Confirm waits at most PENDING_MS for the one pending id (a source, or the WSL row).
+	local function start_pending(id: string)
+		local until_ms = now_epoch_ms() + sources.PENDING_MS
+		gate.pending = { id = id, until_ms = until_ms }
+		tern.timer(sources.PENDING_MS, function()
+			local cur = gate.pending
+			if not unloaded and cur and cur.id == id and cur.until_ms == until_ms then
+				gate.pending = nil
+				refresh_ui()
+			end
+		end)
+	end
+	-- WSL fallback Off: `wsl_root` goes nil at once (no WSL path is built from here on), the numbers that came from
+	-- there are dropped and work in flight is ignored (see fetch_claude_usage; a dropped source state ends its calls).
+	-- Returns true when Claude's numbers came from WSL (and were dropped).
+	local function wsl_turn_off(): boolean
+		-- `wsl_off` only matters with a `wsl` key; the found home is forgotten either way.
+		if wsl_configured ~= nil then
+			pcall(tern.kv.set, WSL_OFF_KV, true)
+		end
+		pcall(tern.kv.set, WSL_FOUND_KV, nil)
+		wsl_root, wsl_distro, wsl_note = nil, nil, nil
+		tern.log.info("agent-quota: WSL fallback off")
+		local dropped_history = false
+		local c = latest.claude
+		local claude_wsl = c ~= nil and c.wsl == true
+		if claude_wsl then
+			latest.claude = nil
+			last_claude_err = nil
+			pcall(tern.kv.set, CLAUDE_KV_KEY, nil)
+			if history.claude then
+				history.claude = nil
+				dropped_history = true
+			end
+		end
+		for _, p in ipairs(SUB_PROVIDERS) do
+			local st = sub_state[p.id]
+			if st and st.sample and st.sample.wsl then
+				polls.drop(p.id)
+				set_sub_present(p, false, nil)
+				if history[p.id] then
+					history[p.id] = nil
+					dropped_history = true
+				end
+			end
+		end
+		if dropped_history then
+			pcall(function()
+				tern.kv.set(HISTORY_KV_KEY, tern.json.encode(history))
+			end)
+		end
+		return claude_wsl
+	end
 	if row == "src-sum" and act == "manage" then
 		gate.managing = true
+	elseif row == "src-wsl" and act == "disable" then
+		if not PLATFORM.wsl then
+			return true
+		end
+		gate.pending = nil
+		local claude_wsl = wsl_turn_off()
+		detect_once()
+		-- Only Claude's numbers came from WSL: ask again now, unless it is backing off after a rate limit.
+		if claude_wsl and detected.claude and claude_delay_ms <= CLAUDE_POLL_MS then
+			poll_claude()
+		end
+	elseif row == "src-wsl" and act == "enable" then
+		-- Only on Windows with a config that parses; nothing is listed or touched yet.
+		if not PLATFORM.wsl or gate.broken or wsl_root ~= nil then
+			return true
+		end
+		wsl_note = nil
+		start_pending(WSL_PENDING_ID)
+	elseif row == "src-wsl-ask" and act == "cancel" then
+		gate.pending = nil
+	elseif row == "src-wsl-ask" and act == "confirm" then
+		local wp = gate.pending
+		if not (wp and wp.id == WSL_PENDING_ID and now_epoch_ms() < wp.until_ms) then
+			refresh_ui()
+			return true
+		end
+		gate.pending = nil
+		if not PLATFORM.wsl or gate.broken then
+			refresh_ui()
+			return true
+		end
+		gate.managing = true
+		-- The config may have changed since the row was drawn: read it again before deciding.
+		local cur = load_config()
+		if cur.broken then
+			refresh_ui()
+			return true
+		end
+		-- A just-made Turn on is not overridden by an old Off.
+		pcall(tern.kv.set, WSL_OFF_KV, nil)
+		wsl_apply(cur.wsl_root, cur.wsl_distro)
+		if wsl_configured == nil then
+			local found, why = wsl_discover()
+			if found then
+				pcall(tern.kv.set, WSL_FOUND_KV, { distro = found.distro, home = found.home })
+				wsl_apply(nil, nil)
+			else
+				wsl_note = why
+			end
+		end
+		if wsl_root ~= nil then
+			tern.log.info("agent-quota: WSL fallback on")
+			-- Detection looks at the WSL paths again (only where the Windows file is missing) and starts what it finds.
+			detect_once()
+		end
 	elseif row == "src-head" and act == "done" then
 		gate.managing = false
 		gate.pending = nil
@@ -4810,15 +5049,7 @@ sources.act = function(row: string, act: string): boolean
 			if gate.broken or gate.off[id] or gate.on[id] then
 				return true
 			end
-			local until_ms = now_epoch_ms() + sources.PENDING_MS
-			gate.pending = { id = id, until_ms = until_ms }
-			tern.timer(sources.PENDING_MS, function()
-				local cur = gate.pending
-				if not unloaded and cur and cur.id == id and cur.until_ms == until_ms then
-					gate.pending = nil
-					refresh_ui()
-				end
-			end)
+			start_pending(id)
 		elseif act == "cancel" and confirm_row == "-ok" then
 			gate.pending = nil
 		elseif act == "confirm" and confirm_row == "-ok" then

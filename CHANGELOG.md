@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-10
+
+### Added
+
+- **WSL fallback switch in the Sources list (Windows only).** The list has a **WSL fallback** row, *On · <distro>* or *Off*, with **Turn off** / **Turn on**; there is no row on macOS and Linux, and the state is per machine (kv). With a valid `wsl` setting in `config.json` that setting wins: on by default as in 0.4.0, Off saved as kv `wsl_off`. Without one the row is off by default; **Turn on** asks to **Confirm** (with a `wsl` setting: it reads the files under `\\wsl.localhost\<distro>` and may start that distro; without one: it tries the usual distro names under `\\wsl.localhost`, may start a WSL distro, and checks whether login files exist there). Without a `wsl` setting it then tries `Ubuntu`, `Ubuntu-24.04`, `Ubuntu-22.04`, `Ubuntu-20.04`, `Debian`, `kali-linux`, `openSUSE-Tumbleweed`, `openSUSE-Leap-15.6`, `archlinux` and `FedoraLinux-42` (the root `\\wsl.localhost` cannot be listed), lists `/home` of each, and uses the one home that has a login file (kv `wsl_found`, forgotten by Turn off). Several homes or none are not guessed: the row says *Several WSL homes found; set wsl in config.json* or *No WSL login found; set wsl in config.json if your distro has another name* and stays off. The name probing happens only after Turn on and Confirm, never in a detection pass; a home that is already on (from config or found earlier) is checked on each pass as before, and nothing runs `wsl.exe`. Off builds no WSL path from then on, drops the numbers and graph history of the sources whose numbers came from WSL (the **WSL** mark goes with them) and ignores an answer still in flight; Claude is asked again at once when its numbers came from WSL (not while it backs off after a rate limit). A source in `disable` never touches WSL.
+- On macOS and Linux, a `wsl` setting in `config.json` is ignored with a note at info level in Tern's log, written once per load (it was a warning).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added
