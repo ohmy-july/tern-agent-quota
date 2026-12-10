@@ -415,7 +415,7 @@ do
 	if ok_kv and type(raw) == "string" then
 		local ok_dec, decoded = pcall(tern.json.decode, raw)
 		if ok_dec and type(decoded) == "table" then
-			for id, rec in pairs(decoded) do
+			for id, rec: any in pairs(decoded) do
 				if type(id) == "string" and type(rec) == "table" and type(rec.at) == "number" and type(rec.due) == "number" then
 					polls.data[id] = { at = rec.at, due = rec.due, sample = if type(rec.sample) == "table" then rec.sample else nil }
 				end
@@ -617,7 +617,7 @@ local function prune_quota_blocks()
 		return
 	end
 	local live: { [number]: boolean } = {}
-	for _, p in ipairs(panes) do
+	for _, p: any in ipairs(panes) do
 		live[p.pane] = true
 	end
 	for pane_id in pairs(quota_blocks) do
@@ -725,7 +725,7 @@ end
 local function parse_scoped_windows(body: any): { ScopedWindow }
 	local out: { ScopedWindow } = {}
 	if type(body.limits) == "table" then
-		for _, row in ipairs(body.limits) do
+		for _, row: any in ipairs(body.limits) do
 			if type(row) == "table" and row.kind == "weekly_scoped" and type(row.percent) == "number" then
 				local scope: any = if type(row.scope) == "table" then row.scope else {}
 				local named: any = if type(scope.model) == "table" then scope.model else scope.surface
@@ -1269,7 +1269,7 @@ end
 -- https://openrouter.ai/docs/api-reference/get-credits (management key):
 -- { data = { total_credits, total_usage } }
 local function parse_openrouter_credits(body: any): (CreditFields?, string?)
-	local d = if type(body) == "table" then body.data else nil
+	local d: any = if type(body) == "table" then body.data else nil
 	if type(d) ~= "table" or type(d.total_credits) ~= "number" or type(d.total_usage) ~= "number" then
 		return nil, "response missing data.total_credits/total_usage"
 	end
@@ -1279,7 +1279,7 @@ end
 -- https://openrouter.ai/docs/api-reference/limits (any key): { data = { limit, limit_remaining, usage } };
 -- limit/limit_remaining are null (dropped by the decoder) for keys without a credit limit.
 local function parse_openrouter_key(body: any): (CreditFields?, string?)
-	local d = if type(body) == "table" then body.data else nil
+	local d: any = if type(body) == "table" then body.data else nil
 	if type(d) ~= "table" then
 		return nil, "response missing data"
 	end
@@ -1383,7 +1383,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	if type(e) ~= "table" then
 		return nil, "providers entry is not an object"
 	end
-	local id = e.id
+	local id: any = e.id
 	-- At most 58 characters: the Sources list's row ids (`ask:<id>`) may be 64.
 	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") or #id > 58 then
 		return nil, "provider id must match [A-Za-z0-9_-]+ (at most 58 characters)"
@@ -1436,7 +1436,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		return { balance = balance, total = total, used = used }, nil
 	end
 	-- `logo` (default: the id) picks one of the bundled logos, which carry Tern's own provider names.
-	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w-]+$") then e.logo else id
+	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
 	local ok_logo, has_logo = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/providers/" .. logo .. ".svg")
 	local known = ok_logo and has_logo == true
 	return {
@@ -1508,7 +1508,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 			else
 				table.insert(raws, { path = path, raw = raw })
 				if type(raw.providers) == "table" then
-					for _, e in ipairs(raw.providers) do
+					for _, e: any in ipairs(raw.providers) do
 						if type(e) == "table" and type(e.id) == "string" and e.id ~= "" then
 							local id = string.lower(e.id)
 							if hosts[id] == nil then
@@ -1812,7 +1812,7 @@ local function run_key_command(id: string, argv: { string })
 	end
 	local run = command_runs[id]
 	if not run then
-		run = { running = false }
+		run = ({ running = false } :: KeyRun)
 		command_runs[id] = run
 	end
 	local signature = table.concat(argv, "\0")
@@ -2752,7 +2752,7 @@ local function parse_gemini(body: any): SubOutcome
 	end
 	-- One row per model: its tightest bucket.
 	local by_model: { [string]: { rem: number, reset: number? } } = {}
-	for _, b in ipairs(body.buckets) do
+	for _, b: any in ipairs(body.buckets) do
 		if type(b) == "table" and type(b.modelId) == "string" and b.modelId ~= "" then
 			local rem = num(b.remainingFraction)
 			if rem and rem >= 0 and rem <= 1 then
@@ -2779,18 +2779,17 @@ local function parse_gemini(body: any): SubOutcome
 	return { kind = "ok", windows = windows }
 end
 
-local function fetch_gemini(_key: string?, done: (SubOutcome) -> ())
+local function fetch_gemini(_key: string?, finish: (SubOutcome) -> ())
 	if not gate.enabled("gemini") then
-		done({ kind = "none" })
+		finish({ kind = "none" })
 		return
 	end
 	local path, from_wsl = gemini_creds_path()
-	if from_wsl then
-		local plain = done
-		done = function(out: SubOutcome)
+	local function done(out: SubOutcome)
+		if from_wsl then
 			out.wsl = true
-			plain(out)
 		end
+		finish(out)
 	end
 	local text = if path then read_file_safe(path) else nil
 	local creds = if text then decode_json_safe(text) else nil
@@ -2904,7 +2903,7 @@ local function parse_kimi(body: any): SubOutcome
 	end
 	local windows: { Window } = {}
 	if type(body.limits) == "table" then
-		for i, item in ipairs(body.limits) do
+		for i, item: any in ipairs(body.limits) do
 			if type(item) == "table" then
 				local label = kimi_window_label(item.window) or ("Limit " .. tostring(i))
 				local d = if type(item.detail) == "table" then item.detail else item
@@ -2986,7 +2985,7 @@ local function parse_zai(body: any): SubOutcome
 	local data = if type(body.data) == "table" then body.data else {}
 	local limits = if type(data.limits) == "table" then data.limits else {}
 	local windows: { Window } = {}
-	for _, l in ipairs(limits) do
+	for _, l: any in ipairs(limits) do
 		if type(l) == "table" and (l.type == "TOKENS_LIMIT" or l.type == "CREDIT_LIMIT" or l.type == "TIME_LIMIT") then
 			local total = num(l.usage)
 			local cur = num(l.currentValue)
@@ -3045,7 +3044,7 @@ local function parse_minimax(body: any): SubOutcome
 		return { kind = "none", soft = true, err = "MiniMax status " .. tostring(num(base.status_code)) }
 	end
 	local buckets: { any } = {}
-	for _, b in ipairs(body.model_remains) do
+	for _, b: any in ipairs(body.model_remains) do
 		if type(b) == "table" and type(b.model_name) == "string" and trim(b.model_name) ~= "" then
 			-- Both windows "unlimited" with zero totals: a model outside the plan.
 			local outside = num(b.current_interval_total_count) == 0 and num(b.current_weekly_total_count) == 0
@@ -3089,7 +3088,7 @@ local function fetch_minimax(key: string?, done: (SubOutcome) -> ())
 	}, done, parse_minimax)
 end
 
-SUB_PROVIDERS = {
+SUB_PROVIDERS = ({
 	{
 		id = "codex",
 		name = "Codex",
@@ -3167,7 +3166,7 @@ SUB_PROVIDERS = {
 		parse = parse_minimax,
 		login_hint = "Check the MiniMax API key, then refresh.",
 	},
-}
+} :: { SubProvider })
 end
 
 local sub_by_id: { [string]: SubProvider } = {}
@@ -3212,7 +3211,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 	local had_ok = st.sample ~= nil and (st.sample :: SubSample).ok
 	-- An answer that usually means "no subscription" is a failure once this source has shown numbers.
 	if out.kind == "none" and out.soft and (had_ok or subs_cfg.seen[p.id]) then
-		out = { kind = "error", err = out.err or "answer without usage" }
+		out = ({ kind = "error", err = out.err or "answer without usage" } :: SubOutcome)
 	end
 	if out.kind == "ok" then
 		st.delay_ms = SUB_POLL_MS
