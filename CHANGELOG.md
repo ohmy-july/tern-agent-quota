@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-11
+
+### Fixed
+
+- The hover card no longer goes back to the quotas by itself 8 seconds after the last click in the Sources list (0.6.0). It switched while you were still reading the list, and Tern gives a plugin no signal when a card is closed and opened again, so idle time could not stand in for it. The list stays open until **Done**, as before 0.6.0.
+
 ## [0.6.0] - 2026-12-11
 
 ### Changed
