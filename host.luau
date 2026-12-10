@@ -137,6 +137,14 @@ local function kv_set(key: string, value: any)
 	pcall(tern.kv.set, key, value)
 end
 
+-- Logs a source's failure once per error key: `last` is the key logged last, the result is the new one.
+local function warn_once(last: string?, err_key: string, who: string, msg: string): string
+	if last ~= err_key then
+		tern.log.warn("agent-quota: " .. who .. " " .. msg)
+	end
+	return err_key
+end
+
 -- `<id>_api_key` in kv (the Sources list's "paste a key"): a non-empty string, else nil.
 local function kv_api_key(id: string): string?
 	local v = kv_get(id .. "_api_key")
@@ -722,10 +730,7 @@ end
 
 local function set_claude_error(err_key: string, msg: string)
 	last_claude_msg = msg
-	if last_claude_err ~= err_key then
-		last_claude_err = err_key
-		tern.log.warn("agent-quota: claude " .. msg)
-	end
+	last_claude_err = warn_once(last_claude_err, err_key, "claude", msg)
 end
 
 local function clear_claude_error()
@@ -999,10 +1004,7 @@ poll_claude_again = poll_claude
 
 local function set_agy_error(err_key: string, msg: string)
 	last_agy_msg = msg
-	if last_agy_err ~= err_key then
-		last_agy_err = err_key
-		tern.log.warn("agent-quota: agy " .. msg)
-	end
+	last_agy_err = warn_once(last_agy_err, err_key, "agy", msg)
 end
 
 local function clear_agy_error()
@@ -1112,6 +1114,22 @@ end
 local function path_exists(path: string): boolean
 	local ok, exists = pcall(tern.fs.exists, path)
 	return ok and exists == true
+end
+
+-- A login file that may live in Windows or in the WSL home. Returns the path to use, whether it is the WSL home's,
+-- and whether it exists: the first Windows candidate that exists; with none of them and a `wsl` setting for `id`, the
+-- WSL one (`wsl_rel` under the WSL home) if it exists; else the first Windows candidate (nil with none), not found.
+local function login_file(win_candidates: { string }, wsl_rel: string, id: string): (string?, boolean, boolean)
+	for _, p in ipairs(win_candidates) do
+		if path_exists(p) then
+			return p, false, true
+		end
+	end
+	local wsl_file = wsl_path(wsl_rel, id)
+	if wsl_file and path_exists(wsl_file) then
+		return wsl_file, true, true
+	end
+	return win_candidates[1], false, false
 end
 
 -- Turn on without a valid `wsl` key (only after Confirm). The root `\\wsl.localhost` cannot be listed on Windows, so a
@@ -1884,10 +1902,7 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 end
 
 local function set_credit_error(p: CreditProvider, st: CreditState, err_key: string, msg: string)
-	if st.last_err ~= err_key then
-		st.last_err = err_key
-		tern.log.warn("agent-quota: " .. p.id .. " " .. msg)
-	end
+	st.last_err = warn_once(st.last_err, err_key, p.id, msg)
 end
 
 -- Keeps the last good sample on transient failures.
@@ -2496,17 +2511,8 @@ end
 -- The hosts.yml to read, and whether it is the WSL home's: the first Windows candidate that exists; with none of
 -- them and a `wsl` setting, the WSL one if it exists; else the best Windows one.
 local function gh_hosts_path(): (string?, boolean)
-	local cands = gh_hosts_paths()
-	for _, p in ipairs(cands) do
-		if path_exists(p) then
-			return p, false
-		end
-	end
-	local wsl_hosts = wsl_path(WSL_GH_HOSTS_REL, "copilot")
-	if wsl_hosts and path_exists(wsl_hosts) then
-		return wsl_hosts, true
-	end
-	return cands[1], false
+	local path, from_wsl = login_file(gh_hosts_paths(), WSL_GH_HOSTS_REL, "copilot")
+	return path, from_wsl
 end
 
 -- The Copilot editor plugins' token files (apps.json, hosts.json) first, then the GitHub CLI's hosts.yml candidates.
@@ -2761,15 +2767,8 @@ local GEMINI_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retriev
 -- one if it exists; else the Windows path (nil without a home).
 local function gemini_creds_path(): (string?, boolean)
 	local home = home_dir()
-	local win = if home then home .. PLATFORM.gemini_creds_rel else nil
-	if win and path_exists(win) then
-		return win, false
-	end
-	local wsl_creds = wsl_path(PLATFORM.gemini_creds_rel, "gemini")
-	if wsl_creds and path_exists(wsl_creds) then
-		return wsl_creds, true
-	end
-	return win, false
+	local path, from_wsl = login_file(if home then { home .. PLATFORM.gemini_creds_rel } else {}, PLATFORM.gemini_creds_rel, "gemini")
+	return path, from_wsl
 end
 
 local function parse_gemini(body: any): SubOutcome
@@ -3213,10 +3212,7 @@ local apply_sub_outcome: (p: SubProvider, st: SubState, out: SubOutcome) -> ()
 do
 local function set_sub_error(p: SubProvider, st: SubState, err_key: string, msg: string)
 	st.last_msg = msg
-	if st.last_err ~= err_key then
-		st.last_err = err_key
-		tern.log.warn("agent-quota: " .. p.id .. " " .. msg)
-	end
+	st.last_err = warn_once(st.last_err, err_key, p.id, msg)
 end
 
 local function schedule_sub(id: string, st: SubState)
@@ -5614,11 +5610,8 @@ end
 
 -- Claude Code's login file: the Windows one; with a `wsl` setting and none there, the WSL home's (stat only).
 local function claude_creds_found(home: string?): boolean
-	if home and path_exists(home .. PLATFORM.claude_creds_rel) then
-		return true
-	end
-	local wsl_creds = wsl_path(PLATFORM.claude_creds_rel, "claude")
-	return wsl_creds ~= nil and path_exists(wsl_creds)
+	local _, _, found = login_file(if home then { home .. PLATFORM.claude_creds_rel } else {}, PLATFORM.claude_creds_rel, "claude")
+	return found
 end
 
 -- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass). For an enabled Claude,
