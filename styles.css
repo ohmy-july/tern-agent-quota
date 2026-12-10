@@ -1,5 +1,6 @@
 /* Gauges in this plugin's hover cards. Cards only take text rows, so host.luau puts the numbers in each
  * row's tone ("aq p38 t60 warn") and these rules draw them. Theme variables only. */
+
 /* Long cards scroll as a whole. The rows must not scroll on their own: that would clip the header controls. */
 .wgc[data-widget^='agent-quota/'] {
 	width: 340px;
