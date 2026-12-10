@@ -137,12 +137,12 @@ local function kv_set(key: string, value: any)
 	pcall(tern.kv.set, key, value)
 end
 
--- Logs a source's failure once per error key: `last` is the key logged last, the result is the new one.
-local function warn_once(last: string?, err_key: string, who: string, msg: string): string
-	if last ~= err_key then
+-- Logs a source's failure once per error key: `prev` is the key recorded before this failure. The caller records the
+-- new key first, then calls this, so a log call that raises still leaves the key recorded.
+local function warn_once(prev: string?, err_key: string, who: string, msg: string)
+	if prev ~= err_key then
 		tern.log.warn("agent-quota: " .. who .. " " .. msg)
 	end
-	return err_key
 end
 
 -- `<id>_api_key` in kv (the Sources list's "paste a key"): a non-empty string, else nil.
@@ -730,7 +730,9 @@ end
 
 local function set_claude_error(err_key: string, msg: string)
 	last_claude_msg = msg
-	last_claude_err = warn_once(last_claude_err, err_key, "claude", msg)
+	local prev = last_claude_err
+	last_claude_err = err_key
+	warn_once(prev, err_key, "claude", msg)
 end
 
 local function clear_claude_error()
@@ -1004,7 +1006,9 @@ poll_claude_again = poll_claude
 
 local function set_agy_error(err_key: string, msg: string)
 	last_agy_msg = msg
-	last_agy_err = warn_once(last_agy_err, err_key, "agy", msg)
+	local prev = last_agy_err
+	last_agy_err = err_key
+	warn_once(prev, err_key, "agy", msg)
 end
 
 local function clear_agy_error()
@@ -1902,7 +1906,9 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 end
 
 local function set_credit_error(p: CreditProvider, st: CreditState, err_key: string, msg: string)
-	st.last_err = warn_once(st.last_err, err_key, p.id, msg)
+	local prev = st.last_err
+	st.last_err = err_key
+	warn_once(prev, err_key, p.id, msg)
 end
 
 -- Keeps the last good sample on transient failures.
@@ -3212,7 +3218,9 @@ local apply_sub_outcome: (p: SubProvider, st: SubState, out: SubOutcome) -> ()
 do
 local function set_sub_error(p: SubProvider, st: SubState, err_key: string, msg: string)
 	st.last_msg = msg
-	st.last_err = warn_once(st.last_err, err_key, p.id, msg)
+	local prev = st.last_err
+	st.last_err = err_key
+	warn_once(prev, err_key, p.id, msg)
 end
 
 local function schedule_sub(id: string, st: SubState)
