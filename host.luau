@@ -3797,7 +3797,7 @@ local function sub_rows(p: SubProvider, s: SubSample, now_ms: number): { WidgetC
 		return { { label = p.name, text = if s.expired then sub_expired_text(p) else "Unavailable", tone = "warn " .. logo } }
 	end
 	local rows = window_rows(p.name, s.windows, now_ms, p.logo, if s.wsl then "WSL" else nil)
-	-- A note row under the windows: the title row's right side holds the bar's check mark.
+	-- A note row under the windows: the title row's right side holds the bar's pin mark.
 	if s.blocked then
 		table.insert(rows, { label = "Usage limit reached", text = " ", tone = "error" })
 	elseif s.expired then
@@ -4191,8 +4191,17 @@ do
 		return if type(v) == "table" then v else {}
 	end
 
+	-- Read from kv once per group and kept: the hover card asks several times per draw, and a draw has only a few
+	-- milliseconds. Only a move (`order.apply`) writes the key, and it drops the kept lists.
+	local kept: { [string]: { string } } = {}
+
 	order.get = function(group: string): { string }
-		return order.merge(defaults(group), saved()[group])
+		local list = kept[group]
+		if not list then
+			list = order.merge(defaults(group), saved()[group])
+			kept[group] = list
+		end
+		return table.clone(list)
 	end
 
 	-- The credit providers in the user's order.
@@ -4221,6 +4230,7 @@ do
 			value[g] = if g == group then new elseif type(all[g]) == "table" then all[g] else nil
 		end
 		kv_set(order.KV, value)
+		table.clear(kept)
 		refresh_ui()
 	end
 
