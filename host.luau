@@ -235,7 +235,7 @@ local CONFIG_NAME = "config.json"
 type Gate = {
 	ids: { [string]: boolean },
 	paths: { string },
-	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }),
+	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
 	clicks: () -> ({ [string]: any }, { [string]: any }),
 	credit_ids: { [string]: boolean },
 	hosts: { [string]: string },
@@ -252,8 +252,8 @@ type Gate = {
 local gate: Gate = {
 	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
 	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME },
-	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
-		return {}, true, {}
+	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
+		return {}, true, {}, false
 	end,
 	clicks = function(): ({ [string]: any }, { [string]: any })
 		return {}, {}
@@ -320,6 +320,7 @@ type ClaudeSample = {
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
 	wsl: boolean?, -- the login came from the WSL home (`wsl` in config.json)
+	refused: boolean?, -- with `expired`: the server refused the token (HTTP 401/403), not a local check
 }
 
 type AgyEntry = {
@@ -423,7 +424,7 @@ local polls: {
 	STALE_MS: number,
 	OLD_MS: number,
 	data: { [string]: { at: number, due: number, sample: any? } },
-	note: (id: string, delay_ms: number, sample: any?) -> (),
+	note: (id: string, delay_ms: number, sample: any?, clear: boolean?) -> (),
 	wait: (id: string) -> (number, any?),
 	drop: (id: string) -> (),
 	stale: (observed_ms: number?, now_ms: number) -> boolean,
@@ -431,12 +432,13 @@ local polls: {
 	ago: (observed_ms: number, now_ms: number) -> string,
 	arm: (st: { timer: TimerHandle? }, ms: number, poll: (id: string) -> (), id: string) -> (),
 	resume: (st: { timer: TimerHandle? }, wait: number, poll: (id: string) -> (), id: string) -> (),
+	backoff: (delay_ms: number, max_ms: number, headers: any) -> number,
 } = {
 	KV = "polls",
 	STALE_MS = 20 * 60 * 1000, -- above every poll interval's backoff ceiling (15 min)
 	OLD_MS = 24 * 3600 * 1000,
 	data = {},
-	note = function(_id: string, _delay_ms: number, _sample: any?) end,
+	note = function(_id: string, _delay_ms: number, _sample: any?, _clear: boolean?) end,
 	wait = function(_id: string): (number, any?)
 		return 0, nil
 	end,
@@ -452,6 +454,17 @@ local polls: {
 	end,
 	arm = function(_st: { timer: TimerHandle? }, _ms: number, _poll: (id: string) -> (), _id: string) end,
 	resume = function(_st: { timer: TimerHandle? }, _wait: number, _poll: (id: string) -> (), _id: string) end,
+	-- The next ask's delay after a rate limit or an outage: twice `delay_ms`, at most `max_ms`, and at least the
+	-- answer's Retry-After (in seconds; also at most `max_ms`) when it has one.
+	backoff = function(delay_ms: number, max_ms: number, headers: any): number
+		local next_delay = math.min(delay_ms * 2, max_ms)
+		local retry_raw = if type(headers) == "table" then headers["retry-after"] else nil
+		local retry_s = if type(retry_raw) == "string" then tonumber(retry_raw) else nil
+		if retry_s then
+			next_delay = math.max(next_delay, math.min(retry_s * 1000, max_ms))
+		end
+		return next_delay
+	end,
 }
 do
 	local raw = kv_get(polls.KV)
@@ -470,10 +483,12 @@ do
 			tern.kv.set(polls.KV, tern.json.encode(polls.data))
 		end)
 	end
-	polls.note = function(id: string, delay_ms: number, sample: any?)
+	-- A nil `sample` keeps the saved one (a failed ask leaves the last good numbers); `clear` drops it (no
+	-- subscription, an expired login, a rejected key: nothing a reload should show again).
+	polls.note = function(id: string, delay_ms: number, sample: any?, clear: boolean?)
 		local now_ms = now_epoch_ms()
 		local prev = polls.data[id]
-		polls.data[id] = { at = now_ms, due = now_ms + delay_ms, sample = if sample ~= nil then sample elseif prev then prev.sample else nil }
+		polls.data[id] = { at = now_ms, due = now_ms + delay_ms, sample = if sample ~= nil then sample elseif prev and not clear then prev.sample else nil }
 		save()
 	end
 	-- (ms until the next ask is due, 0 when it is due now; the saved numbers)
@@ -573,6 +588,18 @@ local function trim(s: string): string
 	local stripped = string.gsub(s, "^%s+", "")
 	stripped = string.gsub(stripped, "%s+$", "")
 	return stripped
+end
+
+-- At most `max` bytes of `s`, cut at a character's start (never inside a UTF-8 sequence).
+local function cut_bytes(s: string, max: number): string
+	if #s <= max then
+		return s
+	end
+	local cut = max
+	while cut > 0 and string.byte(s, cut + 1) // 64 == 2 do
+		cut -= 1
+	end
+	return string.sub(s, 1, cut)
 end
 
 -- Parse ISO 8601 timestamp (e.g. "2026-11-27T06:00:00Z" or "2026-11-27T06:00:00.253973+00:00")
@@ -715,18 +742,126 @@ local function home_dir(): string?
 	return nil
 end
 
-local function read_file_safe(path: string): (string?, string?)
+-- tern.fs.read with a byte bound refuses a path whose last part is a symlink, with the same message as for a FIFO,
+-- a device or a directory, and Tern has no call to tell them apart. So a refused path that exists is resolved by
+-- `realpath` (argv, no shell; Unix only, absolute paths only) in the background; the target it names is then read
+-- with the same bound, which still refuses a FIFO, a device or an oversize file. Until the first answer for a path the
+-- read is pending: callers treat it as "not yet" (no broken config, no expired login, no warning), and when the last
+-- lookup lands one detection pass (`links.settle`) asks the waiting sources again at their due time. Every answer is
+-- kept, also "not a link" (realpath failed or named the path itself), and asked again in the background after
+-- `links.TTL_MS` or a Refresh while the old answer is still used. A known target that fails to read (a link pointed
+-- elsewhere, its old target gone) is looked up once more first, pending again until that answer lands.
+local links: {
+	TTL_MS: number,
+	by_path: { [string]: { target: string?, at: number, retried: boolean? } }, -- retried: see read_file_safe
+	pending: { [string]: boolean },
+	dirty: boolean, -- a first answer or a changed one came in: settle when the last lookup lands
+	restored: boolean, -- restore_claude ran (at the first detection pass that could read config.json)
+	claude_local: boolean, -- a local-only Claude read (poll_claude(true)) was pending: run again at settle
+	settle: () -> (),
+	err_line: (e: any) -> string,
+} = {
+	TTL_MS = DETECT_MS - 10 * 1000, -- below DETECT_MS: `at` is stamped when the answer lands, so every pass re-checks
+	by_path = {},
+	pending = {},
+	dirty = false,
+	restored = false,
+	claude_local = false,
+	settle = function() end,
+	-- A caught Tern error for logs and the UI: its first line, without "runtime error: " (no Lua traceback).
+	err_line = function(e: any): string
+		local first = string.match(tostring(e), "^[^\n]*") or ""
+		return trim((string.gsub(first, "^runtime error: ", "")))
+	end,
+}
+
+-- (text, error, pending): pending while the first `realpath` answer for a refused path is on its way.
+local function read_file_safe(path: string): (string?, string?, boolean)
 	local ok, res = pcall(tern.fs.read, path, MAX_READ_BYTES)
-	if not ok then
-		return nil, tostring(res)
+	if ok then
+		return res, nil, false
 	end
-	return res, nil
+	local err = links.err_line(res)
+	if PLATFORM.dir_sep ~= "/" or string.sub(path, 1, 1) ~= "/" then
+		return nil, err, false
+	end
+	local ok_ex, exists = pcall(tern.fs.exists, path)
+	if not (ok_ex and exists == true) then
+		return nil, err, false
+	end
+	-- Starts a lookup; false when it could not start (the known answer then counts as checked now).
+	local function resolve(): boolean
+		links.pending[path] = true
+		local started = pcall(tern.process.run, { "realpath", path }, { timeout_ms = 2000 }, function(r)
+			links.pending[path] = nil
+			if unloaded then
+				return
+			end
+			local prev = links.by_path[path]
+			local target: string? = nil
+			if r.status == 0 and not r.timed_out then
+				local out = trim(r.stdout or "")
+				if string.sub(out, 1, 1) == "/" and out ~= path then
+					target = out
+				end
+			elseif prev then
+				-- A failed re-check keeps the earlier answer.
+				target = prev.target
+			end
+			if prev == nil or prev.target ~= target then
+				links.dirty = true
+			end
+			-- An unchanged answer keeps `retried`, so the same failed read is then an error, not another lookup.
+			links.by_path[path] = {
+				target = target,
+				at = now_epoch_ms(),
+				retried = if prev and prev.target == target then prev.retried else nil,
+			}
+			if links.dirty and next(links.pending) == nil then
+				links.dirty = false
+				links.settle()
+			end
+		end)
+		if not started then
+			links.pending[path] = nil
+			local prev = links.by_path[path]
+			links.by_path[path] = { target = if prev then prev.target else nil, at = now_epoch_ms(), retried = if prev then prev.retried else nil }
+		end
+		return started
+	end
+	local link = links.by_path[path]
+	if (link == nil or now_epoch_ms() - link.at >= links.TTL_MS) and not links.pending[path] then
+		resolve()
+		link = links.by_path[path]
+	end
+	if link == nil then
+		return nil, err, true
+	end
+	local target = link.target
+	if not target then
+		return nil, err, false
+	end
+	local ok_t, res_t = pcall(tern.fs.read, target, MAX_READ_BYTES)
+	if not ok_t then
+		-- The link may have been pointed elsewhere (its old target gone): looked up once more (or the lookup on its way
+		-- counts), pending until it lands, which settles. Only a failure after that is an error.
+		if not link.retried then
+			link.retried = true
+			if links.pending[path] or resolve() then
+				links.dirty = true
+				return nil, links.err_line(res_t), true
+			end
+		end
+		return nil, links.err_line(res_t), false
+	end
+	link.retried = nil
+	return res_t, nil, false
 end
 
 local function decode_json_safe(text: string): (any?, string?)
 	local ok, res = pcall(tern.json.decode, text)
 	if not ok then
-		return nil, tostring(res)
+		return nil, links.err_line(res)
 	end
 	return res, nil
 end
@@ -805,7 +940,7 @@ local function parse_scoped_windows(body: any): { ScopedWindow }
 end
 
 local schedule_claude: () -> ()
-local poll_claude_again: (boolean?) -> () -- poll_claude, set below it (for an answer dropped after WSL fallback Off)
+local poll_claude_again: (boolean?, boolean?) -> () -- poll_claude, set below it (for an answer dropped after WSL fallback Off)
 local claude_expired: (err_key: string, msg: string) -> ()
 -- Marks Claude as having answered on this machine (kv `sub_seen`, shared with the registry sources).
 local claude_seen: () -> ()
@@ -847,12 +982,46 @@ local function restore_claude()
 	end
 end
 
-local function fetch_claude_usage(token: string, from_wsl: boolean)
+-- `manual`: asked by Refresh.
+local function fetch_claude_usage(token: string, from_wsl: boolean, manual: boolean?)
 	if not gate.enabled("claude") then
 		return
 	end
+	-- No answer, a rate limit or a server error: the earlier numbers stay, and the next ask backs off (at least
+	-- Retry-After). The error key says which (sources.claude_problem words it).
+	local function transient(err_key: string, msg: string, headers: any)
+		local had = last_claude_err
+		local prev = latest.claude
+		set_claude_error(err_key, msg)
+		-- The server refused this same token before (401/403): it stays "Login expired" (a 429 still notes its retry
+		-- time, and Refresh waits for it). Expired by a local check (missing, lapsed): a token from a new login was
+		-- sent, so the marker goes; it would hide this failure.
+		if prev and prev.expired and not prev.refused then
+			if prev.ok then
+				prev.expired = false
+			else
+				latest.claude = nil
+			end
+			had = nil
+		end
+		-- A Refresh that fails keeps the delay (clicks do not grow the backoff; the next ask is that delay from now); only Retry-After can lengthen it.
+		local next_delay = if manual
+			then math.max(claude_delay_ms, polls.backoff(0, CLAUDE_BACKOFF_MAX_MS, headers))
+			else polls.backoff(claude_delay_ms, CLAUDE_BACKOFF_MAX_MS, headers)
+		if next_delay ~= claude_delay_ms then
+			claude_delay_ms = next_delay
+			tern.log.info(string.format("agent-quota: claude %s; next poll in %d s", msg, math.floor(claude_delay_ms / 1000)))
+		end
+		schedule_claude()
+		-- A different failure changes the Sources list's text too.
+		if had ~= err_key then
+			refresh_ui()
+		else
+			refresh_quota_blocks()
+		end
+	end
 	claude_in_flight = true
-	tern.fetch(CLAUDE_USAGE_URL, {
+	local ok_fetch = pcall(tern.fetch, CLAUDE_USAGE_URL, {
 		headers = {
 			["Authorization"] = "Bearer " .. token,
 			["anthropic-beta"] = CLAUDE_BETA_HEADER,
@@ -867,21 +1036,21 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 		if from_wsl and wsl_root == nil then
 			-- Asked again at once (not past a rate-limit backoff), so the card does not wait for the next poll.
 			if claude_delay_ms <= CLAUDE_POLL_MS then
-				poll_claude_again()
+				poll_claude_again(false, manual)
 			else
 				schedule_claude()
 			end
 			return
 		end
 		local cb_now = now_epoch_ms()
-		if res.error or res.status == 429 or res.status >= 500 then
-			local next_delay = math.min(claude_delay_ms * 2, CLAUDE_BACKOFF_MAX_MS)
-			if next_delay ~= claude_delay_ms then
-				claude_delay_ms = next_delay
-				tern.log.info(string.format("agent-quota: claude rate-limited; next poll in %d s", math.floor(claude_delay_ms / 1000)))
-			end
-			refresh_quota_blocks()
-			schedule_claude()
+		if res.error then
+			transient("net", "fetch failed: " .. tostring(res.error), res.headers)
+			return
+		elseif res.status == 429 then
+			transient("http_429", "HTTP 429 (rate limited)", res.headers)
+			return
+		elseif res.status >= 500 then
+			transient("http_" .. tostring(res.status), "HTTP " .. tostring(res.status) .. " (server error)", res.headers)
 			return
 		end
 		if res.status == 401 or res.status == 403 then
@@ -890,8 +1059,8 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 		end
 		if res.status < 200 or res.status >= 300 then
 			set_claude_error("http_" .. tostring(res.status), "HTTP " .. tostring(res.status))
-			refresh_quota_blocks()
 			schedule_claude()
+			refresh_quota_blocks()
 			return
 		end
 
@@ -900,8 +1069,8 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 		local body, body_err = decode_json_safe(res.body)
 		if type(body) ~= "table" then
 			set_claude_error("bad_body", "JSON decode failed: " .. tostring(body_err))
-			refresh_quota_blocks()
 			schedule_claude()
+			refresh_quota_blocks()
 			return
 		end
 
@@ -909,8 +1078,8 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 		local seven_day = parse_claude_window(body.seven_day)
 		if not five_hour and not seven_day then
 			set_claude_error("no_windows", "response missing five_hour and seven_day")
-			refresh_quota_blocks()
 			schedule_claude()
+			refresh_quota_blocks()
 			return
 		end
 
@@ -928,30 +1097,40 @@ local function fetch_claude_usage(token: string, from_wsl: boolean)
 		pcall(function()
 			tern.kv.set(CLAUDE_KV_KEY, tern.json.encode(latest.claude))
 		end)
-		refresh_ui()
+		-- The next ask is armed before the redraw, so a drawing error cannot end the poll chain.
 		schedule_claude()
+		refresh_ui()
 	end)
+	if not ok_fetch then
+		claude_in_flight = false
+		-- The raised message may quote the header, so it is not logged.
+		transient("net", "request rejected by tern.fetch (invalid header)", nil)
+	end
 end
 
 -- Login missing or expired. A rate-limit backoff ends here too: the next answer comes from a new login. Earlier
 -- numbers stay, marked expired; a Claude that never answered here gets no numbers and (see shown_sub) is not put in
--- the bar by itself, so a machine with only the `claude` binary shows no warning there.
+-- the bar by itself, so a machine with only the `claude` binary shows no warning there. The numbers saved for a
+-- reload (kv `claude_last`) go: a reload would show them as current.
 claude_expired = function(err_key: string, msg: string)
 	set_claude_error(err_key, msg)
+	kv_set(CLAUDE_KV_KEY, nil)
 	claude_delay_ms = CLAUDE_POLL_MS
 	local prev = latest.claude
+	local refused = string.sub(err_key, 1, 5) == "auth_"
 	if prev and prev.ok then
 		prev.expired = true
+		prev.refused = refused
 	else
-		latest.claude = { ok = false, expired = true, observed_ms = now_epoch_ms() }
+		latest.claude = { ok = false, expired = true, refused = refused, observed_ms = now_epoch_ms() }
 	end
-	refresh_ui()
 	schedule_claude()
+	refresh_ui()
 end
 
 -- Token from ~/.claude/.credentials.json first, then the macOS login Keychain
 -- (Claude Code's storage on macOS; `security ... -w` prints the JSON to the pipe, never logged).
-local function poll_claude(local_only: boolean?)
+local function poll_claude(local_only: boolean?, manual: boolean?)
 	if unloaded or claude_in_flight or not detected.claude then
 		return
 	end
@@ -966,12 +1145,19 @@ local function poll_claude(local_only: boolean?)
 	end
 
 	local file_err_key, file_err_msg = "no_creds", "credentials missing or unreadable"
-	local creds_raw, read_err = read_file_safe(home .. PLATFORM.claude_creds_rel)
+	local creds_raw, read_err, pending = read_file_safe(home .. PLATFORM.claude_creds_rel)
+	if pending then
+		-- A symlinked login file still being resolved: not missing. The next detection pass (links.settle) asks again.
+		if local_only then
+			links.claude_local = true
+		end
+		return
+	end
 	if creds_raw then
 		local token, err_key, err_msg = claude_token_from(creds_raw)
 		if token then
 			if not local_only then
-				fetch_claude_usage(token, false)
+				fetch_claude_usage(token, false, manual)
 			end
 			return
 		end
@@ -989,7 +1175,7 @@ local function poll_claude(local_only: boolean?)
 			local token, err_key, err_msg = claude_token_from(wsl_raw)
 			if token then
 				if not local_only then
-					fetch_claude_usage(token, true)
+					fetch_claude_usage(token, true, manual)
 				end
 				return
 			end
@@ -1006,6 +1192,21 @@ local function poll_claude(local_only: boolean?)
 	if local_only then
 		return -- the Keychain is asked by the timer, not here
 	end
+	-- The Keychain refused, or its prompt went unanswered: the login is not known to be expired, so the earlier
+	-- numbers stay (also those saved for a reload) and the next ask comes at the usual time.
+	local function keychain_failed(err_key: string, msg: string)
+		set_claude_error(err_key, msg)
+		-- An earlier "Login expired" would hide this: without numbers it goes; earlier numbers stay, unmarked, under
+		-- the Keychain's text. The next login read says again whether it expired.
+		local prev = latest.claude
+		if prev and not prev.ok then
+			latest.claude = nil
+		elseif prev then
+			prev.expired = false
+		end
+		schedule_claude()
+		refresh_ui()
+	end
 	claude_in_flight = true
 	local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w" }
 	local ok, err = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
@@ -1013,18 +1214,33 @@ local function poll_claude(local_only: boolean?)
 		if unloaded or not detected.claude then
 			return
 		end
-		if res.status == 0 then
-			local token = claude_token_from(trim(res.stdout))
+		if res.timed_out then
+			keychain_failed("keychain_timeout", string.format("keychain: no answer in %d s", KEYCHAIN_TIMEOUT_MS // 1000))
+		elseif res.status == 0 then
+			-- stdout holds the login: never logged. Its own error is reported (an expired token is "Login expired").
+			local token, err_key, err_msg = claude_token_from(trim(res.stdout))
 			if token then
-				fetch_claude_usage(token, false)
-				return
+				fetch_claude_usage(token, false, manual)
+			elseif err_key == "bad_creds_json" then
+				keychain_failed("keychain_bad", "keychain: login item is not valid JSON")
+			else
+				claude_expired(err_key or "missing_token", "keychain: " .. tostring(err_msg))
 			end
+		elseif res.status == 44 then
+			-- errSecItemNotFound: no Claude Code login in the Keychain either.
+			claude_expired(file_err_key, file_err_msg .. "; keychain: no Claude Code item")
+		elseif res.status == 128 or res.status == 51 or res.status == 36 then
+			-- The low byte of userCanceled (-128), authFailed (-25293) or interactionNotAllowed (-25308): refused at
+			-- the prompt, or no prompt could be shown. Only the exit code is logged.
+			keychain_failed("keychain_denied", "keychain: access refused (security exit " .. tostring(res.status) .. ")")
+		else
+			-- Any other exit (a signal, another error): not a refusal by the user.
+			keychain_failed("keychain_error", "keychain: security failed (exit " .. tostring(res.status) .. ")")
 		end
-		claude_expired(file_err_key, file_err_msg)
 	end)
 	if not ok then
 		claude_in_flight = false
-		claude_expired(file_err_key, file_err_msg .. "; keychain: " .. tostring(err))
+		keychain_failed("keychain_run", "keychain: security did not start (" .. links.err_line(err) .. ")")
 	end
 end
 poll_claude_again = poll_claude
@@ -1312,7 +1528,7 @@ local function poll_agy()
 
 	if not ok then
 		agy_in_flight = false
-		set_agy_error("spawn_err", "spawn failed: " .. tostring(err))
+		set_agy_error("spawn_err", "spawn failed: " .. links.err_line(err))
 		refresh_quota_blocks()
 	end
 end
@@ -1459,7 +1675,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		return nil, "providers entry is not an object"
 	end
 	local id: any = e.id
-	-- At most 58 characters: the Sources list's row ids (`ask:<id>`) may be 64.
+	-- At most 58 characters: card row ids built from it (`ask:<id>`, `api:<id>`) may be 64.
 	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") or #id > 58 then
 		return nil, "provider id must match [A-Za-z0-9_-]+ (at most 58 characters)"
 	end
@@ -1517,7 +1733,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	return {
 		id = id,
 		logo = if known then logo else nil,
-		name = if type(e.name) == "string" and e.name ~= "" then string.sub(e.name, 1, 60) else id,
+		name = if type(e.name) == "string" and e.name ~= "" then cut_bytes(e.name, 60) else id,
 		icon = if known then "provider-" .. logo else "sparkle",
 		env = env,
 		endpoints = { { url = url, parse = parse } },
@@ -1538,6 +1754,7 @@ type Config = {
 	providers: { CreditProvider },
 	on: { [string]: boolean }, -- subscription sources turned on (gate.scan: every config file, merged, fail-closed)
 	provider_ids: { string }, -- raw `providers[].id`, valid or not
+	pending: boolean, -- a symlinked config.json is still being resolved (gate.scan): nothing here is known yet
 }
 
 -- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`, for subscription
@@ -1550,23 +1767,24 @@ type Config = {
 -- versions' included) can turn anything on. Compatibility: up to 0.2.0 there was also a source `shell` (a login-shell
 -- capture, setting `shell_env`). A `shell_env` of any value, `shell` in `enable`/`disable` and an old kv Connect of it
 -- are ignored (they neither turn anything on nor count as errors); the id stays reserved (RESERVED_IDS).
--- Returns (on, broken, off in config).
-gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
-	-- One file as a JSON object, or nil. A top level that is not an object (`[]` decodes to an empty table too,
-	-- so the text is checked) does not count.
-	local function read_object(path: string): any?
-		local text = read_file_safe(path)
+-- Returns (on, broken, off in config, pending). Pending: a symlinked config.json is still being resolved
+-- (read_file_safe); until then every source is off, quietly (no warning), as if broken.
+gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
+	-- One file as a JSON object, or nil (and whether its read is pending). A top level that is not an object (`[]`
+	-- decodes to an empty table too, so the text is checked) does not count.
+	local function read_object(path: string): (any?, boolean)
+		local text, _, pending = read_file_safe(path)
 		if not text then
-			return nil
+			return nil, pending
 		end
 		if string.sub(text, 1, 3) == "\239\187\191" then
 			text = string.sub(text, 4)
 		end
 		if not string.match(text, "^%s*{") then
-			return nil
+			return nil, false
 		end
 		local raw = decode_json_safe(text)
-		return if type(raw) == "table" then raw else nil
+		return if type(raw) == "table" then raw else nil, false
 	end
 	local on: { [string]: boolean } = {}
 	local off: { [string]: boolean } = {}
@@ -1574,10 +1792,13 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	local raws: { { path: string, raw: any } } = {}
 	-- Config providers: lower-case id -> the host of its url (first file wins, as for the providers themselves).
 	local hosts: { [string]: string } = {}
+	local pending = false
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
-			local raw = read_object(path)
-			if raw == nil then
+			local raw, waits = read_object(path)
+			if waits then
+				pending = true
+			elseif raw == nil then
 				bad = true
 				config_warn(path .. " could not be read as a JSON object")
 			else
@@ -1595,6 +1816,9 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 				end
 			end
 		end
+	end
+	if pending then
+		return {}, true, {}, true
 	end
 	gate.hosts = hosts
 	local function known(id: string): boolean
@@ -1640,7 +1864,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	end
 	if bad then
 		config_warn("config.json has a problem: every source (subscriptions, API credit) is off until it is fixed")
-		return {}, true, {}
+		return {}, true, {}, false
 	end
 	local connected, disconnected = gate.clicks()
 	for id, consent in pairs(connected) do
@@ -1657,7 +1881,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean })
 	for id in pairs(off) do
 		on[id] = nil
 	end
-	return on, false, off
+	return on, false, off, false
 end
 
 gate.enabled = function(id: string): boolean
@@ -1685,14 +1909,23 @@ gate.clicks = function(): ({ [string]: any }, { [string]: any })
 end
 
 local function load_config(): Config
-	local on, broken = gate.scan()
-	local cfg: Config = { key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {} }
+	local on, broken, _, pending = gate.scan()
+	local cfg: Config = { key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {}, pending = pending }
+	if pending then
+		return cfg
+	end
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
-			local text, read_err = read_file_safe(path)
-			if not text then
+			local text, read_err, waits = read_file_safe(path)
+			if waits then
+				cfg.pending, cfg.broken = true, true
+				return cfg
+			elseif not text then
 				config_warn(path .. " unreadable (" .. tostring(read_err) .. ")")
 				return cfg
+			end
+			if string.sub(text, 1, 3) == "\239\187\191" then
+				text = string.sub(text, 4)
 			end
 			local raw, dec_err = decode_json_safe(text)
 			if type(raw) ~= "table" then
@@ -1785,13 +2018,17 @@ local function parse_env_assignments(text: string, wanted: { [string]: boolean }
 	return found
 end
 
-local function read_env_files(paths: { string }, wanted: { [string]: boolean }, warn_missing: boolean): { { [string]: string } }
+-- Also whether a file's read is pending (a symlink still being resolved): then its keys are not known yet.
+local function read_env_files(paths: { string }, wanted: { [string]: boolean }, warn_missing: boolean): ({ { [string]: string } }, boolean)
 	local maps: { { [string]: string } } = {}
+	local pending = false
 	for _, path in ipairs(paths) do
 		if path_exists(path) then
-			local text, err = read_file_safe(path)
+			local text, err, waits = read_file_safe(path)
 			if text then
 				table.insert(maps, parse_env_assignments(text, wanted))
+			elseif waits then
+				pending = true
 			elseif warn_missing then
 				config_warn("key file " .. path .. " unreadable (" .. tostring(err) .. ")")
 			end
@@ -1799,7 +2036,7 @@ local function read_env_files(paths: { string }, wanted: { [string]: boolean }, 
 			config_warn("key file " .. path .. " not found")
 		end
 	end
-	return maps
+	return maps, pending
 end
 
 local function lookup(maps: { { [string]: string } }, names: { string }): string?
@@ -1938,26 +2175,33 @@ local function set_credit_error(p: CreditProvider, st: CreditState, err_key: str
 	warn_once(prev, err_key, p.id, msg)
 end
 
--- Keeps the last good sample on transient failures.
-local function mark_credit_failed(st: CreditState, now_ms: number)
-	if not (st.sample and st.sample.ok) then
-		st.sample = { ok = false, observed_ms = now_ms }
-		refresh_ui()
-	else
-		refresh_quota_blocks()
-	end
-end
-
 local poll_credit: (id: string) -> ()
 
+-- The saved numbers follow the sample: good ones are kept for a reload, and none (a rejected key) clears them.
 local function schedule_credit(id: string, st: CreditState)
 	if unloaded or credit_state[id] ~= st then
 		return
 	end
 	cancel_timer(st.timer)
 	local s = st.sample
-	polls.note("credit:" .. id, st.delay_ms, if s and s.ok then s else nil)
+	local good = s ~= nil and s.ok == true
+	polls.note("credit:" .. id, st.delay_ms, if good then s else nil, not good)
 	polls.arm(st, st.delay_ms, poll_credit, id)
+end
+
+-- Keeps the last good sample on transient failures. The next ask is armed before the redraw, so a drawing error
+-- cannot end the poll chain.
+local function credit_failed(id: string, st: CreditState, now_ms: number)
+	local had_ok = st.sample ~= nil and (st.sample :: CreditSample).ok
+	if not had_ok then
+		st.sample = { ok = false, observed_ms = now_ms }
+	end
+	schedule_credit(id, st)
+	if had_ok then
+		refresh_quota_blocks()
+	else
+		refresh_ui()
+	end
 end
 
 poll_credit = function(id: string)
@@ -1986,20 +2230,13 @@ poll_credit = function(id: string)
 		end
 		local cb_now = now_epoch_ms()
 		if res.error or res.status == 429 or res.status >= 500 then
-			local next_delay = math.min(st.delay_ms * 2, CREDIT_BACKOFF_MAX_MS)
-			local retry_raw = res.headers["retry-after"]
-			local retry_s = if retry_raw then tonumber(retry_raw) else nil
-			if retry_s then
-				next_delay = math.max(next_delay, math.min(retry_s * 1000, CREDIT_BACKOFF_MAX_MS))
-			end
-			st.delay_ms = next_delay
+			st.delay_ms = polls.backoff(st.delay_ms, CREDIT_BACKOFF_MAX_MS, res.headers)
 			if res.error then
 				set_credit_error(p, st, "net:" .. tostring(res.error), "fetch failed: " .. tostring(res.error))
 			else
 				set_credit_error(p, st, "http_" .. tostring(res.status), "HTTP " .. tostring(res.status))
 			end
-			mark_credit_failed(st, cb_now)
-			schedule_credit(id, st)
+			credit_failed(id, st, cb_now)
 			return
 		end
 		st.delay_ms = p.poll_ms
@@ -2011,14 +2248,13 @@ poll_credit = function(id: string)
 		if res.status == 401 or res.status == 403 then
 			set_credit_error(p, st, "auth_" .. tostring(res.status), "HTTP " .. tostring(res.status) .. " (key <set> rejected)")
 			st.sample = { ok = false, observed_ms = cb_now }
-			refresh_ui()
 			schedule_credit(id, st)
+			refresh_ui()
 			return
 		end
 		if res.status < 200 or res.status >= 300 then
 			set_credit_error(p, st, "http_" .. tostring(res.status), "HTTP " .. tostring(res.status))
-			mark_credit_failed(st, cb_now)
-			schedule_credit(id, st)
+			credit_failed(id, st, cb_now)
 			return
 		end
 
@@ -2029,8 +2265,7 @@ poll_credit = function(id: string)
 		end
 		if not fields then
 			set_credit_error(p, st, "bad_body", "unexpected response: " .. tostring(parse_err or dec_err))
-			mark_credit_failed(st, cb_now)
-			schedule_credit(id, st)
+			credit_failed(id, st, cb_now)
 			return
 		end
 
@@ -2045,15 +2280,14 @@ poll_credit = function(id: string)
 			note = fields.note,
 			observed_ms = cb_now,
 		}
-		refresh_ui()
 		schedule_credit(id, st)
+		refresh_ui()
 	end)
 	if not ok_fetch then
 		st.in_flight = false
 		-- The raised message may quote the header, so it is not logged.
 		set_credit_error(p, st, "fetch_raise", "request rejected by tern.fetch (invalid URL or header)")
-		mark_credit_failed(st, now_epoch_ms())
-		schedule_credit(id, st)
+		credit_failed(id, st, now_epoch_ms())
 	end
 end
 
@@ -2083,6 +2317,10 @@ local function set_credit_key(p: CreditProvider, key: string?): boolean
 			if was_waiting and not st.timer then
 				poll_credit(p.id)
 			end
+		elseif key ~= "" and not st.timer and not st.in_flight then
+			-- A chain that stopped (an ask refused at the gate) starts again at its saved due time.
+			local wait = polls.wait("credit:" .. p.id)
+			polls.resume(st, wait, poll_credit, p.id)
 		end
 		return false
 	end
@@ -2154,7 +2392,8 @@ type SubSample = {
 }
 
 -- kind: "ok" (windows), "none" (no subscription on this login: the section hides),
--- "expired" (sign in again), "error" (`err` is a short, secret-free reason; `transient` backs off).
+-- "expired" (sign in again), "error" (`err` is a short, secret-free reason; `transient` backs off), "pending" (a
+-- symlinked login file is still being resolved: no outcome; links.settle asks again).
 type SubOutcome = {
 	kind: string,
 	windows: { Window }?,
@@ -2606,20 +2845,25 @@ local function parse_copilot(body: any): SubOutcome
 	return { kind = "ok", windows = windows, plan = if type(body.copilot_plan) == "string" then body.copilot_plan else nil }
 end
 
--- The Copilot editor plugins' token (apps.json, then hosts.json), if any.
-local function copilot_editor_file_token(): string?
+-- The Copilot editor plugins' token (apps.json, then hosts.json), if any, and whether a read is pending.
+local function copilot_editor_file_token(): (string?, boolean)
 	if not gate.enabled("copilot") then
-		return nil
+		return nil, false
 	end
 	local paths = copilot_paths()
 	for i = 1, #PLATFORM.copilot_editor_rels do
-		local text = if paths[i] then read_file_safe(paths[i]) else nil
-		local tok = if text then copilot_editor_token(text) else nil
-		if tok then
-			return tok
+		if paths[i] then
+			local text, _, pending = read_file_safe(paths[i])
+			if pending then
+				return nil, true
+			end
+			local tok = if text then copilot_editor_token(text) else nil
+			if tok then
+				return tok, false
+			end
 		end
 	end
-	return nil
+	return nil, false
 end
 
 -- What identifies the GitHub CLI login without its token: the user and the size and a checksum of hosts.yml
@@ -2643,14 +2887,23 @@ end
 -- logged, shown or stored. `done(token, signature, failed)`; no token when the remembered "no Copilot" signature
 -- still matches. gh missing, not signed in, timed out or failing: no token, and gh is not asked again until Refresh.
 -- `done`'s fourth argument is true for a token read from the WSL home's hosts.yml; that file is never followed by
--- `gh auth token` (that would be the Windows login, not the WSL one).
-local function copilot_gh_token(done: (string?, string?, string?, boolean?) -> ())
+-- `gh auth token` (that would be the Windows login, not the WSL one). The fifth is true while a symlinked hosts.yml
+-- is still being resolved.
+local function copilot_gh_token(done: (string?, string?, string?, boolean?, boolean?) -> ())
 	if not gate.enabled("copilot") then
 		done(nil, nil)
 		return
 	end
 	local path, from_wsl = gh_hosts_path()
-	local yml = if path then read_file_safe(path) else nil
+	local yml: string?, pending = nil, false
+	if path then
+		local text, _, waits = read_file_safe(path)
+		yml, pending = text, waits
+	end
+	if pending then
+		done(nil, nil, nil, nil, true)
+		return
+	end
 	if not yml then
 		done(nil, nil)
 		return
@@ -2734,8 +2987,11 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 		return
 	end
 	local function with_gh(fallback: SubOutcome)
-		copilot_gh_token(function(tok, sig, failed, from_wsl)
-			if failed and fallback.kind == "expired" then
+		copilot_gh_token(function(tok, sig, failed, from_wsl, pending)
+			if pending then
+				done({ kind = "pending" })
+				return
+			elseif failed and fallback.kind == "expired" then
 				-- The editor token was rejected: say so, whatever happened to the gh fallback.
 				done(fallback)
 				return
@@ -2769,8 +3025,11 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 			end)
 		end)
 	end
-	local editor = copilot_editor_file_token()
-	if not editor then
+	local editor, pending = copilot_editor_file_token()
+	if pending then
+		done({ kind = "pending" })
+		return
+	elseif not editor then
 		with_gh({ kind = "none" })
 		return
 	end
@@ -2841,7 +3100,15 @@ local function fetch_gemini(_key: string?, finish: (SubOutcome) -> ())
 		end
 		finish(out)
 	end
-	local text = if path then read_file_safe(path) else nil
+	local text: string?, pending = nil, false
+	if path then
+		local raw, _, waits = read_file_safe(path)
+		text, pending = raw, waits
+	end
+	if pending then
+		finish({ kind = "pending" })
+		return
+	end
 	local creds = if text then decode_json_safe(text) else nil
 	-- Decode errors are not passed on: their text could quote the file.
 	if type(creds) ~= "table" or type(creds.access_token) ~= "string" or creds.access_token == "" then
@@ -3339,14 +3606,26 @@ poll_sub = function(id: string)
 		if unloaded or sub_state[id] ~= st then
 			return
 		end
+		-- A symlinked login file still being resolved: nothing armed, nothing noted, so the detection pass that
+		-- links.settle runs asks again at the due time (set_sub_present).
+		if out.kind == "pending" then
+			return
+		end
 		-- Asked with a WSL login (Claude's is dropped in fetch_claude_usage) that was turned off meanwhile.
 		if out.wsl and wsl_root == nil then
 			schedule_sub(id, st)
 			return
 		end
-		apply_sub_outcome(p, st, out)
+		-- apply_sub_outcome redraws; an error there must not keep the next ask from being armed.
+		local ok_apply, apply_err = pcall(apply_sub_outcome, p, st, out)
+		if not ok_apply then
+			tern.log.warn("agent-quota: " .. id .. " outcome failed: " .. tostring(apply_err))
+		end
+		-- No good numbers left (no subscription, an expired login): the saved ones go too, so a reload does not
+		-- show them again.
 		local smp = st.sample
-		polls.note(id, st.delay_ms, if smp and smp.ok then smp else nil)
+		local good = smp ~= nil and smp.ok == true
+		polls.note(id, st.delay_ms, if good then smp else nil, not good)
 		schedule_sub(id, st)
 		-- The Sources list and the connected-but-empty rows show every outcome, also one that keeps a source hidden.
 		refresh_ui()
@@ -3376,6 +3655,10 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 		if st.key ~= key then
 			st.key = key
 			poll_sub(p.id)
+		elseif not st.timer and not st.in_flight then
+			-- A chain that stopped (an ask refused at the gate) starts again at its saved due time.
+			local wait = polls.wait(p.id)
+			polls.resume(st, wait, poll_sub, p.id)
 		end
 		return false
 	end
@@ -3410,9 +3693,13 @@ local function detect_subs(): boolean
 	return changed
 end
 
--- Reads the config, shell files and key files once, then (un)detects every provider.
+-- Reads the config, shell files and key files once, then (un)detects every provider. While a symlinked one is still
+-- being resolved (read_file_safe), no key is set or unset: links.settle runs the pass again.
 local function detect_credit_providers(): boolean
 	local cfg = load_config()
+	if cfg.pending then
+		return false
+	end
 	wsl_apply(cfg.wsl_root, cfg.wsl_distro)
 	local list: { CreditProvider } = {}
 	local by_id: { [string]: CreditProvider } = {}
@@ -3501,8 +3788,11 @@ local function detect_credit_providers(): boolean
 			config_warn("key file " .. f .. (if PLATFORM.dir_sep == "/" then " must be absolute or start with ~/" else " must be absolute or start with ~/ or ~\\"))
 		end
 	end
-	local profiles = read_env_files(profile_paths, wanted, false)
-	local extra = read_env_files(key_paths, wanted, true)
+	local profiles, profiles_pending = read_env_files(profile_paths, wanted, false)
+	local extra, extra_pending = read_env_files(key_paths, wanted, true)
+	if profiles_pending or extra_pending then
+		return sub_dropped
+	end
 
 	local changed = false
 	for id in pairs(command_values) do
@@ -3771,13 +4061,25 @@ local function window_rows(source: string, windows: { Window }, now_ms: number, 
 	return rows
 end
 
-local function claude_rows(c: ClaudeSample, now_ms: number): { WidgetCardRow }
+-- `problem`: a failure that needs the user (sources.claude_problem with a hint) or a rate limit (its retry time),
+-- noted under earlier numbers in `tone`. A rate limit is noted under "Login expired" too.
+local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, tone: string?): { WidgetCardRow }
+	local retry: WidgetCardRow? = if c.expired and problem and tone == "muted" then { label = problem, text = " ", tone = "muted" } else nil
 	if not c.ok then
-		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
+		local rows: { WidgetCardRow } = { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
+		if retry then
+			table.insert(rows, retry)
+		end
+		return rows
 	end
 	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, if c.wsl then "WSL" else nil)
 	if c.expired then
 		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
+		if retry then
+			table.insert(rows, retry)
+		end
+	elseif problem then
+		table.insert(rows, { label = problem, text = "showing earlier numbers", tone = tone or "warn" })
 	end
 	return rows
 end
@@ -4029,7 +4331,7 @@ end
 -- The user's order of the two groups, per machine: kv `order` = { sub = { ids }, api = { ids } }. A group with no
 -- saved list keeps the built-in order (Claude, agy, the registry; the built-in credit providers, then config.json's).
 -- The hover card moves a provider up or down past its visible neighbour (`up`, `down` on the `pin-sub-<id>` /
--- `pin-api-<id>` rows); the block drags its cards (`order-sub`, `order-api`). Both save the whole group as known at
+-- `api:<id>` rows); the block drags its cards (`order-sub`, `order-api`). Both save the whole group as known at
 -- that moment, hidden ids included: a source without numbers, or one disconnected and connected again, keeps its
 -- saved place. An id the plugin did not know when the list was saved (a provider added to config.json later, or a
 -- source new in a later plugin version) goes after the saved ones, in the built-in order; a saved id that is not
@@ -4288,7 +4590,11 @@ local function shown_sub(): string?
 	local c = latest.claude
 	for _, id in ipairs(order.get("sub")) do
 		if id == "claude" then
-			if detected.claude and c and (c.ok or subs_cfg.seen.claude) then
+			-- A Keychain failure, no answer, a rate limit or a server error can leave no sample, but the bar says it
+			-- (render_agents, with sources.claude_problem's text), as for an expired login.
+			local k = last_claude_err or ""
+			local problem = c == nil and (string.sub(k, 1, 9) == "keychain_" or k == "net" or k == "http_429" or string.match(k, "^http_5%d%d$") ~= nil)
+			if detected.claude and ((c and c.ok) or ((c or problem) and subs_cfg.seen.claude)) then
 				return "claude"
 			end
 		elseif id == "agy" then
@@ -4340,7 +4646,8 @@ end
 local function pickable(row: WidgetCardRow, id: string, name: string, picked: boolean): WidgetCardRow
 	row.id = id
 	row.tone = (if row.tone then row.tone .. " " else "") .. "pick" .. (if picked then " picked" else "")
-	row.actions = { { id = "pin", label = "Show " .. name .. " in the bar" } }
+	-- A button's label is at most 64 characters: "Show " and " in the bar" leave 48 bytes for the name.
+	row.actions = { { id = "pin", label = "Show " .. cut_bytes(name, 48) .. " in the bar" } }
 	return row
 end
 
@@ -4406,9 +4713,10 @@ local sources: {
 	missing: () -> ({ WidgetCardRow }, { WidgetCardRow }),
 	act: (row: string, act: string) -> boolean,
 	block: (connected: number) -> Node,
+	claude_problem: () -> (string?, string?, string?),
 } = {
 	list = {
-		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the macOS Keychain) and sends its token to api.anthropic.com every 5 min." },
+		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the login saved in macOS (Keychain)) and sends its token to api.anthropic.com every 5 min." },
 		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints. The plugin sends nothing itself." },
 		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex." },
 		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Reads the Copilot editor login or `gh auth token` and sends it to api.github.com as VS Code Copilot Chat every 5 min." },
@@ -4441,6 +4749,32 @@ local sources: {
 	end,
 	block = function(_n: number): Node
 		return tern.ui.node("col", {}, {})
+	end,
+	-- Claude's last failed ask, worded for the card, block, bar widget and Sources list: (text, tone, hint). A hint
+	-- (what to do) marks a failure that needs the user, shown also over earlier numbers; the others retry by
+	-- themselves. nil for no failure, an expired login (its sample says so) and failures without their own text.
+	claude_problem = function(): (string?, string?, string?)
+		local k = last_claude_err
+		if k == "keychain_denied" then
+			return "Mac blocked the Claude login", "warn", "Click Allow when your Mac asks, then refresh."
+		elseif k == "keychain_timeout" then
+			return "Mac's prompt went unanswered", "warn", "Click Allow within 10 s, then refresh."
+		elseif k == "keychain_bad" or k == "keychain_run" or k == "keychain_error" then
+			return "Couldn't read the Claude login", "warn", "Refresh to try again."
+		elseif k == "http_429" then
+			-- Refresh waits too (refresh_now), so say when the next ask goes out (muted: also shown over earlier numbers).
+			local wait = polls.wait("claude")
+			if wait > 0 then
+				local now_ms = now_epoch_ms()
+				return "Rate limited, retrying in " .. tostring(format_countdown(now_ms + wait + 59999, now_ms)), "muted", nil
+			end
+			return "Rate limited, retrying…", "muted", nil
+		elseif k == "net" then
+			return "Can't reach Anthropic, retrying later…", "warn", nil
+		elseif k and string.match(k, "^http_5%d%d$") then
+			return "Anthropic server error (HTTP " .. string.sub(k, 6) .. "), retrying later…", "warn", nil
+		end
+		return nil, nil, nil
 	end,
 }
 do
@@ -4499,10 +4833,18 @@ do
 	local function connected_status(id: string): (string, string?)
 		if id == "claude" then
 			local c = latest.claude
+			local problem, problem_tone, hint = sources.claude_problem()
 			if c and c.ok then
-				return if c.expired then "Login expired" else "Connected", if c.expired then "warn" else "ok"
+				if c.expired then
+					return "Login expired", "warn"
+				elseif problem and hint then
+					return problem, "warn"
+				end
+				return "Connected", "ok"
 			elseif c then
 				return if c.expired then "Login expired" else "Unavailable", "warn"
+			elseif problem then
+				return problem, problem_tone
 			elseif last_claude_err then
 				return "Error: " .. tostring(last_claude_msg), "warn"
 			end
@@ -4596,7 +4938,7 @@ do
 
 	-- Card rows over 200 characters are dropped by Tern: an error message or a long line is cut instead.
 	local function clip(text: string): string
-		return if #text > 200 then string.sub(text, 1, 197) .. "…" else text
+		return if #text > 200 then cut_bytes(text, 197) .. "…" else text
 	end
 
 	local function pending_for(id: string): boolean
@@ -4761,11 +5103,14 @@ local function render_agents(): WidgetView?
 
 	local c = latest.claude
 	local claude_section: { WidgetCardRow } = {}
+	local claude_problem, claude_tone, claude_hint = sources.claude_problem()
 	if c then
-		claude_section = claude_rows(c, now_ms)
+		local noted = if claude_hint or claude_tone == "muted" then claude_problem else nil
+		claude_section = claude_rows(c, now_ms, noted, claude_tone)
 	elseif detected.claude then
-		local waiting = if claude_delay_ms > CLAUDE_POLL_MS then "Rate limited, retrying later…" else "Fetching usage…"
-		claude_section = { { label = "Claude", text = waiting, tone = "muted logo-claude" } }
+		local text = claude_problem or (if last_claude_err then "Couldn't fetch usage" else "Fetching usage…")
+		local tone = claude_tone or (if last_claude_err then "warn" else "muted")
+		claude_section = { { label = "Claude", text = text, tone = tone .. " logo-claude" } }
 	end
 	if #claude_section > 0 then
 		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok and c.wsl then "WSL" else nil })
@@ -4822,7 +5167,7 @@ local function render_agents(): WidgetView?
 					r.text = r.text .. " · " .. polls.ago(s.observed_ms, now_ms)
 					r.tone = (if r.tone then r.tone .. " " else "") .. "stale"
 				end
-				table.insert(credit_rows_all, pickable(r, "pin-api-" .. p.id, p.name, api ~= nil and api.id == p.id))
+				table.insert(credit_rows_all, pickable(r, "api:" .. p.id, p.name, api ~= nil and api.id == p.id))
 				if i == 1 then
 					order.buttons(r, p.name, table.find(api_ids, p.id) :: number, #api_ids)
 				end
@@ -4896,12 +5241,25 @@ local function render_agents(): WidgetView?
 		icon = "app-claude"
 		if c and c.ok then
 			windows = claude_windows(c)
-			failed = c.expired
+			-- A Keychain refusal keeps the numbers (the login may still be good) in the warning tone.
+			failed = c.expired or claude_hint ~= nil
 		elseif c then
 			failed = true
 			table.insert(parts, if c.expired then "Login expired" else "Unavailable")
 		else
-			table.insert(parts, "…")
+			-- Short texts here (the card, block and Sources list word them in full); a blip that retries by itself
+			-- (no network, a server error, a rate limit) stays muted, a Keychain failure warns.
+			local k = last_claude_err or ""
+			local keychain = string.sub(k, 1, 9) == "keychain_"
+			local short = if k == "net" then "Offline"
+				elseif k == "http_429" then "Rate limited"
+				elseif string.match(k, "^http_5%d%d$") then "Server error"
+				elseif k == "keychain_denied" then "Mac blocked login"
+				elseif k == "keychain_timeout" then "No answer"
+				elseif keychain then "Login unreadable"
+				else nil
+			failed = claude_tone == "warn" and (keychain or short == nil)
+			table.insert(parts, short or claude_problem or "…")
 		end
 	elseif sub == "agy" then
 		icon = "provider-google-antigravity"
@@ -5033,12 +5391,14 @@ local function render_claude(): WidgetView?
 		return { text = if gate.on.claude then "Not detected" else "Not connected", icon = "provider-anthropic", tone = "muted" }
 	end
 	local c = latest.claude
+	local problem, problem_tone, hint = sources.claude_problem()
+	-- Detected, but no answer yet (the first ask failed, or is still on its way).
 	if not c then
-		return nil
+		return { text = problem or "No usage yet", icon = "provider-anthropic", tone = problem_tone or "muted" }
 	end
 	local now_ms = now_epoch_ms()
 	if not c.ok then
-		local rows = claude_rows(c, now_ms)
+		local rows = claude_rows(c, now_ms, problem, problem_tone)
 		add_tools(rows)
 		return {
 			text = if c.expired then "Login expired" else "Unavailable",
@@ -5047,8 +5407,9 @@ local function render_claude(): WidgetView?
 			card = rows,
 		}
 	end
-	local view = quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms))
-	if c.expired and not view.tone then
+	local noted = if hint or problem_tone == "muted" then problem else nil
+	local view = quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms, noted, problem_tone))
+	if (c.expired or hint ~= nil) and not view.tone then
 		view.tone = "warn"
 	end
 	return view
@@ -5060,7 +5421,7 @@ local function render_agy(): WidgetView?
 	end
 	local a = latest.agy
 	if not a then
-		return nil
+		return { text = "No usage yet", icon = "provider-google-antigravity", tone = "muted" }
 	end
 	return quota_view("agy", "provider-google-antigravity", agy_windows(a), agy_rows(a, now_epoch_ms()))
 end
@@ -5129,7 +5490,8 @@ end
 local detect_once: () -> ()
 
 -- Looks for newly installed or signed-in sources, then polls every detected source now. Sources backing off
--- after a rate limit or outage are left alone.
+-- after a rate limit or outage are left alone, except Claude: it waits only while rate limited (the card says until
+-- when); a Keychain failure, an expired login, no answer or a server error is asked again now.
 local function refresh_now()
 	local now_ms = now_epoch_ms()
 	if now_ms - last_manual_ms >= MANUAL_REFRESH_MIN_MS then
@@ -5139,9 +5501,13 @@ local function refresh_now()
 		kv_set(subs_cfg.gh_none_key, nil)
 		subs_cfg.gh_block = nil
 		table.clear(bin_cache)
+		-- Symlinks are resolved again in the background; the known answers are used meanwhile.
+		for _, link in pairs(links.by_path) do
+			link.at = 0
+		end
 		detect_once()
-		if claude_delay_ms <= CLAUDE_POLL_MS then
-			poll_claude()
+		if not (last_claude_err == "http_429" and polls.wait("claude") > 0) then
+			poll_claude(false, true)
 		end
 		poll_agy()
 		for _, p in ipairs(credit_providers) do
@@ -5532,16 +5898,29 @@ local function render_quota_block(cx: BlockCx): BlockView
 
 	if detected.claude then
 		local c = latest.claude
+		local problem, problem_tone, hint = sources.claude_problem()
+		-- A rate limit over an expired login: when the next ask goes out.
+		local retry = if c and c.expired and problem and problem_tone == "muted" then " " .. problem .. (if string.sub(problem, -3) == "…" then "" else ".") else ""
 		if c and c.ok then
-			local note = if c.expired then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." else nil
+			local note = if c.expired
+				then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." .. retry
+				elseif problem and hint then problem .. "; showing earlier numbers. " .. hint
+				elseif problem and problem_tone == "muted" then problem .. "; showing earlier numbers."
+				else nil
 			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
 		elseif c then
-			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Login expired. Sign in again with Claude Code, then refresh.", last_claude_msg))
+			local title = if c.expired then "Login expired. Sign in again with Claude Code, then refresh." .. retry else "Couldn't fetch usage."
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, last_claude_msg))
+		elseif problem and problem_tone == "muted" then
+			-- A rate limit: the next ask comes by itself.
+			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", problem))
+		elseif problem then
+			local title = if hint then problem .. ". " .. hint else problem
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, last_claude_msg))
 		elseif last_claude_err then
 			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Couldn't fetch usage.", last_claude_msg))
 		else
-			local text = if claude_delay_ms > CLAUDE_POLL_MS then "Rate limited, retrying later…" else "Fetching usage…"
-			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", text))
+			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", "Fetching usage…"))
 		end
 	end
 
@@ -5807,7 +6186,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	end
 	if ev.act == "pin" then
 		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
-		local api_id = string.match(ev.row, "^pin%-api%-(.+)$")
+		local api_id = string.match(ev.row, "^api:(.+)$")
 		if sub_id then
 			set_pin(PIN_SUB_KEY, sub_id)
 			return true
@@ -5819,7 +6198,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 	end
 	if ev.act == "up" or ev.act == "down" then
 		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
-		local api_id = string.match(ev.row, "^pin%-api%-(.+)$")
+		local api_id = string.match(ev.row, "^api:(.+)$")
 		local step = if ev.act == "up" then -1 else 1
 		if sub_id then
 			order.apply("sub", order.shown["card-sub"], sub_id, step, nil)
@@ -5873,6 +6252,29 @@ end)
 -- Starts polling a newly found source; drops samples/errors/timers of a vanished one.
 local function set_detected(name: string, found: boolean)
 	if detected[name] == found then
+		-- Still found, but nothing armed and nothing on its way (an ask refused at the gate, or an error before its
+		-- timer was set): the chain starts again at its saved due time.
+		if found and name == "claude" and claude_timer == nil and not claude_in_flight then
+			local wait = polls.wait(name)
+			if wait > 0 then
+				claude_timer = tern.timer(wait, function()
+					claude_timer = nil
+					if not unloaded then
+						poll_claude()
+					end
+				end)
+			else
+				poll_claude()
+			end
+		elseif found and name == "agy" and agy_timer == nil and not agy_in_flight then
+			agy_timer = tern.timer(math.max(polls.wait(name), 1000), function()
+				agy_timer = nil
+				if not unloaded then
+					poll_agy()
+					schedule_agy()
+				end
+			end)
+		end
 		return
 	end
 	detected[name] = found
@@ -5937,13 +6339,23 @@ local function claude_creds_found(home: string?): boolean
 	return found
 end
 
--- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass). For an enabled Claude,
--- `security` (no -w, no secret) runs only if its credentials file and binary are both absent.
+-- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass), and `realpath` for a
+-- refused one that exists (read_file_safe). For an enabled Claude, `security` (no -w, no secret) runs only if its
+-- credentials file and binary are both absent. While a symlinked config.json is still being resolved the pass does
+-- nothing (links.settle runs it again), so no source is dropped meanwhile.
 detect_once = function()
 	if unloaded then
 		return
 	end
-	local on, broken, off = gate.scan()
+	local on, broken, off, pending = gate.scan()
+	if pending then
+		return
+	end
+	-- The numbers saved for a reload, once config.json could be read (before Claude is detected below).
+	if not links.restored then
+		links.restored = true
+		restore_claude()
+	end
 	gate.on, gate.broken, gate.off = on, broken, off
 	set_detected("agy", on.agy == true and find_bin("agy") ~= nil)
 	-- Guarded so a surprise in user config can never stop the detection timer.
@@ -6017,6 +6429,22 @@ detect_once = function()
 	gate.found = found
 end
 
+-- The last `realpath` lookup landed with a new answer (read_file_safe): one detection pass reads config.json, the
+-- shell and key files again, and restarts the asks that waited for a login file at their due time (set_detected,
+-- set_sub_present). A local-only Claude read that waited runs again too.
+links.settle = function()
+	if unloaded then
+		return
+	end
+	detect_once()
+	if links.claude_local then
+		links.claude_local = false
+		if latest.claude == nil then
+			poll_claude(true)
+		end
+	end
+end
+
 -- One pass now, then every DETECT_MS; a single timer, however often Refresh runs a pass in between.
 local function run_detection()
 	if unloaded then
@@ -6042,6 +6470,5 @@ local function tick()
 	end)
 end
 
-restore_claude()
 run_detection()
 tick()
