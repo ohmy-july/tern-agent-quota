@@ -8,7 +8,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 
 Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax, plus OpenGateway, OpenRouter and your own credit APIs
 
-![Agent quota hover card above Tern's widget bar, dark theme](https://github.com/user-attachments/assets/7a2827e4-db7c-4391-9f83-6f62d13572c0)
+![Agent quota hover card above Tern's widget bar, dark theme](docs/screenshot.png)
 
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 ![Tern plugin](https://img.shields.io/badge/Tern-plugin-8A2BE2)
@@ -44,7 +44,7 @@ tern plugin link ./tern-agent-quota
 
 Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**. Each source says what it will read, run and send before you confirm it:
 
-![The Sources list asking to confirm Antigravity before its command is run, light theme](https://github.com/user-attachments/assets/ced3fd01-557e-4cd6-83a5-21ce13107608)
+![The Sources list asking to confirm Antigravity before its command is run, light theme](docs/sources.png)
 
 You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking:
 
@@ -190,7 +190,7 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
-![The Agent quota widget in its bar, ring, graph and text styles](https://github.com/user-attachments/assets/70c76a74-4f0a-43ef-9055-93aa3c0e4947)
+![The Agent quota widget in its bar, ring, graph and text styles](docs/styles.png)
 
 The quota widgets offer the `bar`, `ring`, `graph` and `text` styles; the credit widgets only `text`.
 
