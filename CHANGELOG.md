@@ -2,6 +2,21 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-11
+
+### Added
+
+- **Your own order of the providers.** The *Subscriptions* group and the *API credit* group each take an order of your choosing; the groups stay where they are. In the hover card, a subscription's title row and a provider's credit row show two small arrows at their right end while the pointer is on them: move up, move down (past the next one shown; a group with one source shown has none). In the **Agent quota** block, drag a card to another place in its group. Both save the same order per machine (kv `order` = `{ sub = { ids }, api = { ids } }`), and the card's sections and credit rows, the rows of sources still without numbers, the block's cards and the folding of sections past the card's 32 rows (last first) follow it. A move saves the whole group: sources not shown keep their places, and one disconnected and connected again comes back to its saved place; a source unknown when you saved (a provider added to `config.json` later, or new in a later version) goes after the saved ones, in the built-in order. With no saved order nothing changes.
+- With nothing picked for the bar, its subscription is the first in your order that has shown numbers, and its API balance the first provider in your order with money left (before: always Claude, agy, then the others; OpenGateway, OpenRouter, then config providers, which stays the default). A pick still wins.
+
+### Changed
+
+- The mark of the row shown in the bar is a pin now, not a check; while the pointer is on a row with arrows, its text moves in to make room for them.
+
+### Fixed
+
+- The hover card read the saved order from kv several times per draw; it reads it once and keeps it until a move, to stay clear of Tern's 4 ms budget for drawing a card (see the open issue about the pause after a reload).
+
 ## [0.6.2] - 2026-12-11
 
 ### Changed

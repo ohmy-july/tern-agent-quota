@@ -187,18 +187,18 @@
 	background-color: color-mix(in srgb, var(--t1) 7%, transparent);
 }
 
-/* The check is drawn from borders so it takes the theme's secondary text colour, like the reset times and balances,
-   on subscription titles and credit rows alike. */
+/* The pin marking the picked row is a clipped square filled with the theme's secondary text colour, like the reset
+   times and balances, on subscription titles and credit rows alike. */
 .wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked'] .wgc-btn.wgc-plugin-act::after {
 	content: '';
 	position: absolute;
-	right: 8px;
+	right: 4px;
 	top: 50%;
-	width: 4px;
-	height: 9px;
+	width: 12px;
+	height: 12px;
 	margin-top: -6px;
-	border-right: 1.5px solid var(--t3);
-	border-bottom: 1.5px solid var(--t3);
+	background: var(--t3);
+	clip-path: polygon(25% 0, 75% 0, 75% 12.5%, 66.7% 20.8%, 66.7% 50%, 83.3% 62.5%, 83.3% 66.7%, 54.2% 66.7%, 54.2% 100%, 45.8% 100%, 45.8% 66.7%, 16.7% 66.7%, 16.7% 62.5%, 33.3% 50%, 33.3% 20.8%, 25% 12.5%);
 	transform: rotate(45deg);
 }
 
@@ -209,7 +209,7 @@
 }
 
 .wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='picked'][data-tone~='credit'][data-tone~='aq'] .wgc-btn.wgc-plugin-act::after {
-	top: 5px;
+	top: 4px;
 	margin-top: 0;
 }
 
@@ -327,6 +327,102 @@
 	top: 4px;
 }
 
+/* Move up / move down (`mv` rows): two small arrows at the right end of a subscription's title row or a credit row,
+   shown while the pointer is on the row. The row's text moves in to make room for them, and on the picked row they sit
+   left of the check, so neither is covered. The row's pick button is its last one and still covers the rest of the
+   row; a row without `mv` is as before. The arrows are drawn from borders, like the check; the labels stay for
+   assistive technology. These rules tie with the pick rules above in specificity, or outrank them, and come later.
+   (An attached host's older copy of this sheet makes them whole-row buttons under the pick button, which still takes
+   the click.) Not yet looked at in a real Tern window: positions come from Tern's card rules (20px buttons). */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child) {
+	visibility: hidden;
+	position: absolute;
+	z-index: 1;
+	top: 50%;
+	bottom: auto;
+	left: auto;
+	right: 18px;
+	width: 18px;
+	height: 24px;
+	min-width: 0;
+	min-height: 0;
+	margin: -12px 0 0;
+	padding: 0;
+	border-radius: 6px;
+	background: transparent;
+	font-size: 0;
+	cursor: default;
+}
+
+/* A row with room above its text (padding-top 4px) has its text 2px below the row's middle. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv']:not(:first-child):not([data-tone~='aq']) .wgc-btn.wgc-plugin-act:not(:last-child) {
+	margin-top: -10px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:nth-last-child(2) {
+	right: 0;
+}
+
+/* The picked row keeps its pin (18px at the right end) clear. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'][data-tone~='picked'] .wgc-btn.wgc-plugin-act:not(:last-child) {
+	right: 48px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'][data-tone~='picked'] .wgc-btn.wgc-plugin-act:nth-last-child(2) {
+	right: 30px;
+}
+
+/* Room for the arrows while they show: the text moves in instead of being covered (beyond the picked row's 18px). */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv']:hover .wgc-plugin-v {
+	padding-right: 38px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'][data-tone~='picked']:hover .wgc-plugin-v {
+	padding-right: 68px;
+}
+
+/* On a gauge row the arrows sit beside the text, above the gauge. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'][data-tone~='aq'] .wgc-btn.wgc-plugin-act:not(:last-child) {
+	top: 10px;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv']:hover .wgc-btn.wgc-plugin-act:not(:last-child) {
+	visibility: visible;
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child):hover {
+	background: color-mix(in srgb, var(--t1) 14%, transparent);
+}
+
+/* A chevron: up for the first button, down for the second. It also undoes the pin, which the `picked` rule
+   above puts on every button of that row. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:not(:last-child)::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	right: auto;
+	top: 50%;
+	width: 7px;
+	height: 7px;
+	margin: -1px 0 0 -3.5px;
+	border: 0;
+	border-left: 2px solid var(--t2);
+	border-top: 2px solid var(--t2);
+	background: none;
+	clip-path: none;
+	transform: rotate(45deg);
+}
+
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row.wgc-plugin-row[data-tone~='pick'][data-tone~='mv'] .wgc-btn.wgc-plugin-act:nth-last-child(2)::after {
+	margin-top: -6px;
+	transform: rotate(225deg);
+}
+
+/* The first row cannot go up, the last cannot go down. */
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='mv-first'] .wgc-btn.wgc-plugin-act:nth-last-child(3)::after,
+.wgc[data-widget='agent-quota/agents'] .wgc-plugin-row[data-tone~='mv-last'] .wgc-btn.wgc-plugin-act:nth-last-child(2)::after {
+	opacity: 0.35;
+}
 
 /* "Subscriptions" and "API credit" over the card's two groups. The first row under "Subscriptions" sits close to it.
    (Its rule must stay after the one for the other subscriptions: they tie.) */
