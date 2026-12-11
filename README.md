@@ -8,7 +8,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 
 Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax, plus OpenGateway, OpenRouter and your own credit APIs
 
-![Agent quota hover card above Tern's widget bar, dark theme](https://github.com/ohmy-july/tern-agent-quota/releases/download/readme-images/hero.png)
+![Agent quota hover card above Tern's widget bar, dark theme](https://github.com/user-attachments/assets/c855c283-ce38-42df-9099-643409263bdf)
 
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 ![Tern plugin](https://img.shields.io/badge/Tern-plugin-8A2BE2)
@@ -44,7 +44,7 @@ tern plugin link ./tern-agent-quota
 
 Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**.
 
-![The Sources list asking to confirm a source before anything is run, light theme](https://github.com/ohmy-july/tern-agent-quota/releases/download/readme-images/connect.png)
+![The Sources list asking to confirm a source before anything is run, light theme](https://github.com/user-attachments/assets/ced3fd01-557e-4cd6-83a5-21ce13107608)
 
 You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking:
 
@@ -190,7 +190,7 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
-![The Agent quota widget in its bar, ring, graph and text styles](https://github.com/ohmy-july/tern-agent-quota/releases/download/readme-images/styles.png)
+![The Agent quota widget in its bar, ring, graph and text styles](https://github.com/user-attachments/assets/da070ac0-3c79-4359-8fd3-ac2eef735388)
 
 A subscription widget reads `Not connected` until you connect it, then `Not detected` while its login or key is missing and `No usage yet` until it has numbers; a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
 
