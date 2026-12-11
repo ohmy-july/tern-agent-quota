@@ -320,6 +320,7 @@ type ClaudeSample = {
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
 	wsl: boolean?, -- the login came from the WSL home (`wsl` in config.json)
+	refused: boolean?, -- with `expired`: the server refused the token (HTTP 401/403), not a local check
 }
 
 type AgyEntry = {
@@ -758,14 +759,20 @@ local links: {
 	restored: boolean, -- restore_claude ran (at the first detection pass that could read config.json)
 	claude_local: boolean, -- a local-only Claude read (poll_claude(true)) was pending: run again at settle
 	settle: () -> (),
+	err_line: (e: any) -> string,
 } = {
-	TTL_MS = DETECT_MS,
+	TTL_MS = DETECT_MS - 10 * 1000, -- below DETECT_MS: `at` is stamped when the answer lands, so every pass re-checks
 	by_path = {},
 	pending = {},
 	dirty = false,
 	restored = false,
 	claude_local = false,
 	settle = function() end,
+	-- A caught Tern error for logs and the UI: its first line, without "runtime error: " (no Lua traceback).
+	err_line = function(e: any): string
+		local first = string.match(tostring(e), "^[^\n]*") or ""
+		return trim((string.gsub(first, "^runtime error: ", "")))
+	end,
 }
 
 -- (text, error, pending): pending while the first `realpath` answer for a refused path is on its way.
@@ -774,7 +781,7 @@ local function read_file_safe(path: string): (string?, string?, boolean)
 	if ok then
 		return res, nil, false
 	end
-	local err = tostring(res)
+	local err = links.err_line(res)
 	if PLATFORM.dir_sep ~= "/" or string.sub(path, 1, 1) ~= "/" then
 		return nil, err, false
 	end
@@ -842,10 +849,10 @@ local function read_file_safe(path: string): (string?, string?, boolean)
 			link.retried = true
 			if links.pending[path] or resolve() then
 				links.dirty = true
-				return nil, tostring(res_t), true
+				return nil, links.err_line(res_t), true
 			end
 		end
-		return nil, tostring(res_t), false
+		return nil, links.err_line(res_t), false
 	end
 	link.retried = nil
 	return res_t, nil, false
@@ -854,7 +861,7 @@ end
 local function decode_json_safe(text: string): (any?, string?)
 	local ok, res = pcall(tern.json.decode, text)
 	if not ok then
-		return nil, tostring(res)
+		return nil, links.err_line(res)
 	end
 	return res, nil
 end
@@ -985,21 +992,17 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 	local function transient(err_key: string, msg: string, headers: any)
 		local had = last_claude_err
 		local prev = latest.claude
-		if prev and prev.expired and had and string.sub(had, 1, 5) == "auth_" then
-			-- The server refused this same token before (401/403): it stays "Login expired" with that answer.
-			had = err_key
-		else
-			set_claude_error(err_key, msg)
-			-- Expired by a local check (missing, lapsed): a token from a new login was sent, so the marker goes;
-			-- it would hide this failure.
-			if prev and prev.expired then
-				if prev.ok then
-					prev.expired = false
-				else
-					latest.claude = nil
-				end
-				had = nil
+		set_claude_error(err_key, msg)
+		-- The server refused this same token before (401/403): it stays "Login expired" (a 429 still notes its retry
+		-- time, and Refresh waits for it). Expired by a local check (missing, lapsed): a token from a new login was
+		-- sent, so the marker goes; it would hide this failure.
+		if prev and prev.expired and not prev.refused then
+			if prev.ok then
+				prev.expired = false
+			else
+				latest.claude = nil
 			end
+			had = nil
 		end
 		-- A Refresh that fails keeps the delay (clicks do not grow the backoff; the next ask is that delay from now); only Retry-After can lengthen it.
 		local next_delay = if manual
@@ -1114,10 +1117,12 @@ claude_expired = function(err_key: string, msg: string)
 	kv_set(CLAUDE_KV_KEY, nil)
 	claude_delay_ms = CLAUDE_POLL_MS
 	local prev = latest.claude
+	local refused = string.sub(err_key, 1, 5) == "auth_"
 	if prev and prev.ok then
 		prev.expired = true
+		prev.refused = refused
 	else
-		latest.claude = { ok = false, expired = true, observed_ms = now_epoch_ms() }
+		latest.claude = { ok = false, expired = true, refused = refused, observed_ms = now_epoch_ms() }
 	end
 	schedule_claude()
 	refresh_ui()
@@ -1235,7 +1240,7 @@ local function poll_claude(local_only: boolean?, manual: boolean?)
 	end)
 	if not ok then
 		claude_in_flight = false
-		keychain_failed("keychain_run", "keychain: security did not start (" .. tostring(err) .. ")")
+		keychain_failed("keychain_run", "keychain: security did not start (" .. links.err_line(err) .. ")")
 	end
 end
 poll_claude_again = poll_claude
@@ -1523,7 +1528,7 @@ local function poll_agy()
 
 	if not ok then
 		agy_in_flight = false
-		set_agy_error("spawn_err", "spawn failed: " .. tostring(err))
+		set_agy_error("spawn_err", "spawn failed: " .. links.err_line(err))
 		refresh_quota_blocks()
 	end
 end
@@ -4057,14 +4062,22 @@ local function window_rows(source: string, windows: { Window }, now_ms: number, 
 end
 
 -- `problem`: a failure that needs the user (sources.claude_problem with a hint) or a rate limit (its retry time),
--- noted under earlier numbers in `tone`.
+-- noted under earlier numbers in `tone`. A rate limit is noted under "Login expired" too.
 local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, tone: string?): { WidgetCardRow }
+	local retry: WidgetCardRow? = if c.expired and problem and tone == "muted" then { label = problem, text = " ", tone = "muted" } else nil
 	if not c.ok then
-		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
+		local rows: { WidgetCardRow } = { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
+		if retry then
+			table.insert(rows, retry)
+		end
+		return rows
 	end
 	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, if c.wsl then "WSL" else nil)
 	if c.expired then
 		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
+		if retry then
+			table.insert(rows, retry)
+		end
 	elseif problem then
 		table.insert(rows, { label = problem, text = "showing earlier numbers", tone = tone or "warn" })
 	end
@@ -4577,9 +4590,11 @@ local function shown_sub(): string?
 	local c = latest.claude
 	for _, id in ipairs(order.get("sub")) do
 		if id == "claude" then
-			-- A Keychain failure leaves no sample, but the bar says it (render_agents), as for an expired login.
-			local keychain = c == nil and string.sub(last_claude_err or "", 1, 9) == "keychain_"
-			if detected.claude and ((c and c.ok) or ((c or keychain) and subs_cfg.seen.claude)) then
+			-- A Keychain failure, no answer, a rate limit or a server error can leave no sample, but the bar says it
+			-- (render_agents, with sources.claude_problem's text), as for an expired login.
+			local k = last_claude_err or ""
+			local problem = c == nil and (string.sub(k, 1, 9) == "keychain_" or k == "net" or k == "http_429" or string.match(k, "^http_5%d%d$") ~= nil)
+			if detected.claude and ((c and c.ok) or ((c or problem) and subs_cfg.seen.claude)) then
 				return "claude"
 			end
 		elseif id == "agy" then
@@ -5232,8 +5247,19 @@ local function render_agents(): WidgetView?
 			failed = true
 			table.insert(parts, if c.expired then "Login expired" else "Unavailable")
 		else
-			failed = claude_hint ~= nil
-			table.insert(parts, if claude_hint then claude_problem :: string else "…")
+			-- Short texts here (the card, block and Sources list word them in full); a blip that retries by itself
+			-- (no network, a server error, a rate limit) stays muted, a Keychain failure warns.
+			local k = last_claude_err or ""
+			local keychain = string.sub(k, 1, 9) == "keychain_"
+			local short = if k == "net" then "Offline"
+				elseif k == "http_429" then "Rate limited"
+				elseif string.match(k, "^http_5%d%d$") then "Server error"
+				elseif k == "keychain_denied" then "Mac blocked login"
+				elseif k == "keychain_timeout" then "No answer"
+				elseif keychain then "Login unreadable"
+				else nil
+			failed = claude_tone == "warn" and (keychain or short == nil)
+			table.insert(parts, short or claude_problem or "…")
 		end
 	elseif sub == "agy" then
 		icon = "provider-google-antigravity"
@@ -5372,7 +5398,7 @@ local function render_claude(): WidgetView?
 	end
 	local now_ms = now_epoch_ms()
 	if not c.ok then
-		local rows = claude_rows(c, now_ms)
+		local rows = claude_rows(c, now_ms, problem, problem_tone)
 		add_tools(rows)
 		return {
 			text = if c.expired then "Login expired" else "Unavailable",
@@ -5873,15 +5899,17 @@ local function render_quota_block(cx: BlockCx): BlockView
 	if detected.claude then
 		local c = latest.claude
 		local problem, problem_tone, hint = sources.claude_problem()
+		-- A rate limit over an expired login: when the next ask goes out.
+		local retry = if c and c.expired and problem and problem_tone == "muted" then " " .. problem .. (if string.sub(problem, -3) == "…" then "" else ".") else ""
 		if c and c.ok then
 			local note = if c.expired
-				then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh."
+				then "Login expired; showing earlier numbers. Sign in again with Claude Code, then refresh." .. retry
 				elseif problem and hint then problem .. "; showing earlier numbers. " .. hint
 				elseif problem and problem_tone == "muted" then problem .. "; showing earlier numbers."
 				else nil
 			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
 		elseif c then
-			local title = if c.expired then "Login expired. Sign in again with Claude Code, then refresh." else "Couldn't fetch usage."
+			local title = if c.expired then "Login expired. Sign in again with Claude Code, then refresh." .. retry else "Couldn't fetch usage."
 			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, last_claude_msg))
 		elseif problem and problem_tone == "muted" then
 			-- A rate limit: the next ask comes by itself.
