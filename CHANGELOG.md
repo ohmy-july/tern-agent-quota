@@ -2,6 +2,21 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-12
+
+### Added
+
+- Six built-in API credit providers, each found by its key variable and connected like OpenGateway and OpenRouter (balance only, every 5 min, `Authorization: Bearer`): **DeepSeek** (`DEEPSEEK_API_KEY`, `api.deepseek.com/user/balance`), **Moonshot (Kimi API)** (`MOONSHOT_API_KEY`, `api.moonshot.cn/v1/users/me/balance`), **SiliconFlow** (`SILICONFLOW_API_KEY`, `api.siliconflow.cn/v1/user/info`), **PPIO** (`PPIO_API_KEY`, `api.ppio.com/openapi/v1/billing/balance/detail`), **Novita AI** (`NOVITA_API_KEY`, `api.novita.ai/openapi/v1/billing/balance/detail`) and **Vercel AI Gateway** (`AI_GATEWAY_API_KEY`, `ai-gateway.vercel.sh/v1/credits`). They show in the combined widget, its hover card and the block (no widget of their own). Their ids (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) are now reserved: a config provider with one of these ids is skipped with a warning (rename it, or drop it for the built-in one). Moonshot and SiliconFlow use the China endpoints (`api.moonshot.cn`, `api.siliconflow.cn`) and CNY; keys from the international platforms get 401, so use a config provider with another id and the `.ai` / `.com` url for those. The response shapes come from the providers' documentation and have not been checked against live accounts.
+- Amounts in yuan. Moonshot, SiliconFlow and PPIO report CNY and show `¥12.34`; DeepSeek shows its USD balance when it is above zero, else the first balance above zero, else USD (or the first valid entry); entries with a negative balance are skipped when any entry is zero or above; `USD`/`CNY` in the response match in any case. A config provider takes an optional `currency`, `"USD"` (default) or `"CNY"`; case does not matter; any other value is shown as USD with a one-time warning.
+- With `icons/providers/<id>.svg` present (`vercel.svg` for Vercel AI Gateway), a new provider's card row and the combined widget wear its logo, and its block card uses Tern's `provider-<id>` icon, as for a config provider.
+- Deliberately left out (see README, *Not supported yet*): xAI (needs a management key and a team id), DeepInfra, StepFun, Kilo, Tripo, ElevenLabs and Venice (unit or auth not verified), Anthropic and OpenAI (admin-key spend reports, not a balance), and anything that needs request signing or cookies.
+
+### Changed
+
+- Credit amounts are printed in the sample's currency (`$` or `¥`) everywhere they appear: card rows, block cards, the combined widget. Numbers saved for a reload by earlier versions carry no currency and stay USD.
+- Upgrade note: if your config has a `providers` entry whose id is now built in (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`), the entry is now skipped (it worked in 0.9.0), and its `enable`, `extra_env` and `key_command` for that id are ignored too, so its key is not sent to the built-in host as long as the entry and those settings are in the same config file. Rename your entry, and remove or rename the same id in `enable`, `extra_env` and `key_command` too: once the entry is renamed, what is left under the old id refers to the built-in source and would send the key you set there to the built-in host. Use Connect in Sources to turn the built-in on. `opengateway`, `openrouter` and the subscription ids are not affected.
+- Numeric strings in provider responses must be decimals (exponent notation such as `1e-5` is fine); `nan`, `inf`, `1e999` and hex are rejected.
+
 ## [0.9.0] - 2026-12-12
 
 ### Added

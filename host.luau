@@ -238,6 +238,7 @@ type Gate = {
 	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
 	clicks: () -> ({ [string]: any }, { [string]: any }),
 	credit_ids: { [string]: boolean },
+	new_ids: { [string]: boolean },
 	hosts: { [string]: string },
 	keyname: { [string]: string },
 	enabled: (id: string) -> boolean,
@@ -262,7 +263,18 @@ local gate: Gate = {
 		return {}, {}
 	end,
 	-- Built-in API credit providers (config providers are known by their `providers[].id`).
-	credit_ids = { opengateway = true, openrouter = true },
+	credit_ids = {
+		opengateway = true,
+		openrouter = true,
+		deepseek = true,
+		moonshot = true,
+		siliconflow = true,
+		ppio = true,
+		novita = true,
+		["vercel-ai-gateway"] = true,
+	},
+	-- The credit ids added in 0.10.0: a config entry with one of them may have sent its key to another host.
+	new_ids = { deepseek = true, moonshot = true, siliconflow = true, ppio = true, novita = true, ["vercel-ai-gateway"] = true },
 	hosts = {},
 	-- What was found for a source before it is connected: the variable name, "kv <key>" or "key_command".
 	keyname = {},
@@ -350,8 +362,9 @@ type AgySample = {
 
 -- What a balance parser extracts; at least `balance` or `used` is set.
 type CreditFields = {
-	balance: number?, -- remaining, USD
+	balance: number?, -- remaining, in `currency`
 	total: number?, -- purchased / limit the balance is part of
+	currency: string?, -- "USD" (default) or "CNY"; every amount of the sample is in it
 	used: number?,
 	status: string?, -- key status; anything but "active" is a warning
 	limit: number?, -- spending limit, shown as-is
@@ -366,6 +379,7 @@ type CreditSample = {
 	status: string?,
 	limit: number?,
 	note: string?,
+	currency: string?, -- nil (samples saved before 0.10.0 too) is USD
 	observed_ms: number,
 }
 
@@ -1688,9 +1702,10 @@ end
 
 local function num(v: any): number?
 	if type(v) == "number" then
-		return v
-	elseif type(v) == "string" then
-		return tonumber(v)
+		return if v == v and v ~= math.huge and v ~= -math.huge then v else nil
+	elseif type(v) == "string" and (string.match(v, "^%s*[+-]?%d+%.?%d*[eE][+-]?%d+%s*$") or string.match(v, "^%s*[+-]?%.%d+[eE][+-]?%d+%s*$") or string.match(v, "^%s*[+-]?%d+%.?%d*%s*$") or string.match(v, "^%s*[+-]?%.%d+%s*$")) then
+		local n = tonumber(v)
+		return if n and n == n and n ~= math.huge and n ~= -math.huge then n else nil
 	end
 	return nil
 end
@@ -1762,11 +1777,186 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		poll_ms = 300 * 1000,
 		widget = "openrouter",
 	},
+	-- The providers below have no widget of their own and no icon in this table: `sparkle`, or Tern's
+	-- `provider-<logo>` once icons/providers/<logo>.svg is here (set at load, below), as for a config provider.
+	-- Their parsers follow the providers' API docs (the shapes are in the comments; not checked against live
+	-- accounts). Numeric strings are accepted (`num`).
+	{
+		id = "deepseek",
+		name = "DeepSeek",
+		icon = "sparkle",
+		env = { "DEEPSEEK_API_KEY" },
+		-- { is_available, balance_infos = { { currency = "CNY" | "USD", total_balance = "1.00", … } } }
+		endpoints = {
+			{
+				url = "https://api.deepseek.com/user/balance",
+				parse = function(body: any): (CreditFields?, string?)
+					local infos: any = if type(body) == "table" then body.balance_infos else nil
+					local pick: any = nil
+					if type(infos) == "table" then
+						-- Valid entries only. The USD one when it holds money, else the first with money, else USD or the first.
+						local first, usd, funded, neg: any = nil, nil, nil, nil
+						for _, info: any in ipairs(infos) do
+							local v = if type(info) == "table" then num(info.total_balance) else nil
+							if v ~= nil and v < 0 then
+								neg = neg or info
+							elseif v ~= nil then
+								first = first or info
+								if string.upper(tostring(info.currency)) == "USD" then
+									usd = usd or info
+									if v > 0 then
+										funded = info
+										break
+									end
+								elseif v > 0 then
+									funded = funded or info
+								end
+							end
+						end
+						pick = funded or usd or first or neg
+					end
+					local balance = if pick then num(pick.total_balance) else nil
+					if balance == nil then
+						return nil, "response missing balance_infos[].total_balance"
+					end
+					return {
+						balance = balance,
+						currency = if string.upper(tostring(pick.currency)) == "CNY" then "CNY" else "USD",
+						status = if body.is_available == false then "unavailable" else nil,
+					},
+						nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "moonshot",
+		name = "Moonshot (Kimi API)",
+		icon = "sparkle",
+		env = { "MOONSHOT_API_KEY" },
+		-- { data = { available_balance, voucher_balance, cash_balance } }, CNY
+		endpoints = {
+			{
+				url = "https://api.moonshot.cn/v1/users/me/balance",
+				parse = function(body: any): (CreditFields?, string?)
+					local d: any = if type(body) == "table" then body.data else nil
+					local balance = if type(d) == "table" then num(d.available_balance) else nil
+					if balance == nil then
+						return nil, "response missing data.available_balance"
+					end
+					return { balance = balance, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "siliconflow",
+		name = "SiliconFlow",
+		icon = "sparkle",
+		env = { "SILICONFLOW_API_KEY" },
+		-- { data = { totalBalance = "…", … } }, CNY
+		endpoints = {
+			{
+				url = "https://api.siliconflow.cn/v1/user/info",
+				parse = function(body: any): (CreditFields?, string?)
+					local d: any = if type(body) == "table" then body.data else nil
+					local balance = if type(d) == "table" then num(d.totalBalance) else nil
+					if balance == nil then
+						return nil, "response missing data.totalBalance"
+					end
+					return { balance = balance, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "ppio",
+		name = "PPIO",
+		icon = "sparkle",
+		env = { "PPIO_API_KEY" },
+		-- { availableBalance = "…" } in 1/10000 CNY
+		endpoints = {
+			{
+				url = "https://api.ppio.com/openapi/v1/billing/balance/detail",
+				parse = function(body: any): (CreditFields?, string?)
+					local units = if type(body) == "table" then num(body.availableBalance) else nil
+					if units == nil then
+						return nil, "response missing availableBalance"
+					end
+					return { balance = units / 10000, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "novita",
+		name = "Novita AI",
+		icon = "sparkle",
+		env = { "NOVITA_API_KEY" },
+		-- { availableBalance = "…" } in 1/10000 USD
+		endpoints = {
+			{
+				url = "https://api.novita.ai/openapi/v1/billing/balance/detail",
+				parse = function(body: any): (CreditFields?, string?)
+					local units = if type(body) == "table" then num(body.availableBalance) else nil
+					if units == nil then
+						return nil, "response missing availableBalance"
+					end
+					return { balance = units / 10000 }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "vercel-ai-gateway",
+		name = "Vercel AI Gateway",
+		icon = "sparkle",
+		logo = "vercel",
+		env = { "AI_GATEWAY_API_KEY" },
+		-- { balance = "…", total_used = "…" }, USD
+		endpoints = {
+			{
+				url = "https://ai-gateway.vercel.sh/v1/credits",
+				parse = function(body: any): (CreditFields?, string?)
+					local balance = if type(body) == "table" then num(body.balance) else nil
+					if balance == nil then
+						return nil, "response missing balance"
+					end
+					return { balance = balance, used = num(body.total_used) }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
 }
 
 local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true, shell = true }
 for _, p in ipairs(BUILTIN_PROVIDERS) do
 	RESERVED_IDS[p.id] = true
+	-- The widget-less built-ins take Tern's `provider-<logo>` icon only with the logo file here, like a config provider.
+	if p.widget == nil and p.icon == "sparkle" then
+		local logo = p.logo or p.id
+		if path_exists("icons/providers/" .. logo .. ".svg") then
+			p.icon = "provider-" .. logo
+		end
+	end
 end
 
 -- Current registry (built-ins + config providers), rebuilt every detection pass.
@@ -1820,7 +2010,7 @@ local function json_path(root: any, path: string): any
 	return cur
 end
 
--- A config `providers` entry: { id, name?, logo?, env, url, balance? | total+used, header?, scheme? }.
+-- A config `providers` entry: { id, name?, logo?, env, url, balance? | total+used, header?, scheme?, currency? }.
 local function custom_provider(e: any): (CreditProvider?, string?)
 	if type(e) ~= "table" then
 		return nil, "providers entry is not an object"
@@ -1865,6 +2055,12 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	if not bal_path and not (tot_path and used_path) then
 		return nil, id .. ": set balance, or total and used (JSON paths)"
 	end
+	-- "USD" (default) or "CNY"; anything else is shown as USD.
+	local cur_in: any = if type(e.currency) == "string" then string.upper(e.currency) else e.currency
+	local currency: string? = if cur_in == "CNY" then "CNY" else nil
+	if cur_in ~= nil and cur_in ~= "CNY" and cur_in ~= "USD" then
+		config_warn(id .. ": currency must be \"USD\" or \"CNY\"; using USD")
+	end
 	local function parse(body: any): (CreditFields?, string?)
 		local total = if tot_path then num(json_path(body, tot_path)) else nil
 		local used = if used_path then num(json_path(body, used_path)) else nil
@@ -1875,7 +2071,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		if balance == nil then
 			return nil, "balance not found at configured path"
 		end
-		return { balance = balance, total = total, used = used }, nil
+		return { balance = balance, total = total, used = used, currency = currency }, nil
 	end
 	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
 	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
@@ -1997,7 +2193,11 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 							config_warn(path .. ": 'shell' in " .. field .. " is no longer a source; ignored")
 						elseif id and known(id) then
 							if field == "enable" then
-								on[id] = true
+								-- A config entry with a built-in's id does not consent to the built-in (its key would go
+								-- to another host than the entry's url); a Connect click on the built-in does.
+								if not (gate.new_ids[id] and hosts[id] ~= nil) then
+									on[id] = true
+								end
 							else
 								off[id] = true
 							end
@@ -2130,7 +2330,23 @@ local function load_config(): Config
 						table.insert(cfg.provider_ids, e.id)
 					end
 					local p, err = custom_provider(e)
-					if p and seen[string.lower(p.id)] then
+					local eid: string? = if type(e) == "table" and type(e.id) == "string" then e.id else nil
+					local cid = if eid then string.lower(eid) else nil
+					if not p and cid and gate.new_ids[cid] then
+						-- Renamed ids: the built-in now answers to this id. Nothing set for it in this file (enable,
+						-- extra_env, key_command) may send a key to the built-in's host instead of the entry's url.
+						config_warn(
+							"provider id '" .. tostring(eid) .. "' is now a built-in source (renamed ids): rename your entry, and remove or rename the same id in enable, extra_env and key_command too (they now refer to the built-in). "
+								.. "Until then they are ignored, so no key is sent to the built-in host; use Connect in Sources to turn the built-in on"
+						)
+						for _, tbl in ipairs({ cfg.key_command, cfg.extra_env }) do
+							for k in pairs(tbl) do
+								if string.lower(k) == cid then
+									tbl[k] = nil
+								end
+							end
+						end
+					elseif p and seen[string.lower(p.id)] then
 						config_warn("duplicate provider id '" .. p.id .. "'")
 					elseif p then
 						seen[string.lower(p.id)] = true
@@ -2429,6 +2645,7 @@ poll_credit = function(id: string)
 			status = fields.status,
 			limit = fields.limit,
 			note = fields.note,
+			currency = fields.currency,
 			observed_ms = cb_now,
 		}
 		schedule_credit(id, st)
@@ -4286,12 +4503,14 @@ local function sub_rows(p: SubProvider, s: SubSample, now_ms: number): { WidgetC
 	return rows
 end
 
--- Dollars with the sign before "$"; amounts that round to zero print without one (never "$-0.00").
-local function format_usd(n: number): string
+-- An amount in a sample's currency: "$" for USD (also nil or unknown: samples saved before 0.10.0 have none), "¥"
+-- for CNY. The minus sign goes before the symbol; amounts that round to zero print without one (never "$-0.00").
+local function format_money(n: number, currency: string?): string
+	local sign = if currency == "CNY" then "¥" else "$"
 	if math.abs(n) < 0.005 then
-		return "$0.00"
+		return sign .. "0.00"
 	end
-	return (if n < 0 then "-$" else "$") .. string.format("%.2f", math.abs(n))
+	return (if n < 0 then "-" .. sign else sign) .. string.format("%.2f", math.abs(n))
 end
 
 -- A sample worth showing: ok with a balance or (balance-less) usage.
@@ -4305,16 +4524,16 @@ end
 
 local function credit_amount(s: CreditSample): string
 	if s.balance ~= nil then
-		return format_usd(s.balance) .. " left"
+		return format_money(s.balance, s.currency) .. " left"
 	end
-	return format_usd(s.used or 0) .. " used"
+	return format_money(s.used or 0, s.currency) .. " used"
 end
 
 -- The qualifiers after the amount: total, a key that is not active, spending limit, note.
 local function credit_details(s: CreditSample): { string }
 	local out: { string } = {}
 	if s.balance ~= nil and s.total ~= nil then
-		table.insert(out, "of " .. format_usd(s.total))
+		table.insert(out, "of " .. format_money(s.total, s.currency))
 	end
 	if s.status ~= nil and s.status ~= "active" then
 		table.insert(out, "key " .. s.status)
@@ -4334,7 +4553,7 @@ local function credit_figures(s: CreditSample): (string, { string })
 	local details = credit_details(s)
 	if s.balance ~= nil and s.total ~= nil then
 		table.remove(details, 1) -- the "of $Y" detail, folded into the amount
-		return format_usd(s.balance) .. " of " .. format_usd(s.total) .. " left", details
+		return format_money(s.balance, s.currency) .. " of " .. format_money(s.total, s.currency) .. " left", details
 	end
 	return credit_amount(s), details
 end
@@ -5490,7 +5709,7 @@ local function render_agents(): WidgetView?
 			table.insert(parts, "stale")
 			dim = true
 		elseif credit_usable(s) then
-			local text = if s.balance ~= nil then format_usd(s.balance) else credit_amount(s)
+			local text = if s.balance ~= nil then format_money(s.balance, s.currency) else credit_amount(s)
 			dim = dim or polls.stale(s.observed_ms, now_ms)
 			table.insert(parts, text)
 			failed = failed or not credit_healthy(s)
