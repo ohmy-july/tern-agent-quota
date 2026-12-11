@@ -6,7 +6,9 @@
 -- not load these files anyway.)
 
 local function has(rel: string): boolean
-	local ok, found = pcall(tern.fs.exists, tern.plugin.dir .. "/" .. rel)
+	-- Relative to the plugin's directory: a linked plugin's `tern.plugin.dir` can be a verbatim `\\?\UNC\...` path, where
+	-- a `/` joined onto it is not a separator.
+	local ok, found = pcall(tern.fs.exists, rel)
 	return ok and found == true
 end
 
@@ -96,7 +98,7 @@ if has("icons/opengateway-light.svg") then
 end
 
 -- icons/providers/<id>.svg (plus <id>-dark.svg): subscriptions and config providers whose id or `logo` matches.
-local ok_list, names = pcall(tern.fs.list, tern.plugin.dir .. "/icons/providers")
+local ok_list, names = pcall(tern.fs.list, "icons/providers")
 if ok_list and type(names) == "table" then
 	for _, file in ipairs(names) do
 		local id = string.match(file, "^([%w%-]+)%.svg$")

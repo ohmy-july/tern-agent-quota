@@ -158,8 +158,8 @@ end
 -- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
 -- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
 -- through `\\wsl.localhost\<distro>`. The distro and home are given in config.json, or found once after Turn on + Confirm
--- (see below, by trying the usual distro names); never otherwise. Nothing is run (no wsl.exe, no
--- binary inside WSL). Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
+-- (see below, by trying the usual distro names); never otherwise. The login files are only read (the plugin writes
+-- nothing there); the one thing run is `agy` and `codex` (see wslcli), through `wsl.exe`, when Windows has none. Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
 -- looked at when the Windows file is missing (Claude: or gives no usable token). Read only: no token is written
 -- back or refreshed. `wsl_root` stays nil until a valid key or a found home turns it on, so no code path below touches a WSL path before then.
 -- On Windows the Sources list has a "WSL fallback" row (On/Off), config or not. With a valid `wsl` key, that key wins:
@@ -251,7 +251,10 @@ type Gate = {
 }
 local gate: Gate = {
 	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
-	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME },
+	-- On Windows the plugin's own file is named relative to the plugin directory: a linked plugin's `tern.plugin.dir` can be a
+	-- verbatim `\\?\UNC\...` path, where a `/` joined onto it is not a separator. Elsewhere the absolute path is kept
+	-- (a symlinked file is looked up by its absolute path).
+	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, if PLATFORM.dir_sep ~= "/" then CONFIG_NAME else tern.plugin.dir .. "/" .. CONFIG_NAME },
 	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
 		return {}, true, {}, false
 	end,
@@ -342,6 +345,7 @@ type AgySample = {
 	by_key: { [string]: AgyEntry },
 	raw: string,
 	observed_ms: number,
+	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
 
 -- What a balance parser extracts; at least `balance` or `used` is set.
@@ -1379,6 +1383,135 @@ local function login_file(win_candidates: { string }, wsl_rel: string, id: strin
 	return win_candidates[1], false, false
 end
 
+-- A CLI that lives in the WSL home (agy, codex), run through `wsl.exe` when Windows has none. Only with the WSL
+-- fallback on, only for a source that is not off in config.json, and only when the Windows binary is missing (the
+-- caller checks that first). The binary is found by listing folders under `\\wsl.localhost` (a listing does not follow a symlink); nothing is run to find it;
+-- it is then started as `wsl.exe -d <distro> --cd ~ -e env PATH=<its dir>:<usual CLI dirs>:<system dirs> <binary> <args>`, with no
+-- shell, so a Node CLI finds the `node` that sits beside it or in the newest nvm folder.
+-- One table: the main chunk is near Luau's limit of 200 local variables.
+local wslcli = {}
+
+function wslcli.home(): string?
+	local root, distro = wsl_root, wsl_distro
+	if root == nil or distro == nil then
+		return nil
+	end
+	local prefix = "\\\\wsl.localhost\\" .. distro
+	local rest = string.sub(root, #prefix + 1)
+	local home = string.gsub(rest, "\\", "/")
+	if home == "" then
+		return nil
+	end
+	return home
+end
+
+-- The folders a CLI is looked for in, below the WSL home (also put on its PATH, so a Node CLI finds `node`).
+wslcli.rels = { "/.local/bin", "/.npm-global/bin", "/.bun/bin", "/.volta/bin", "/.cargo/bin", "/bin" }
+
+-- The `bin` folders of the nvm-installed Node versions in the WSL home (Linux paths), newest first.
+function wslcli.nvm_dirs(id: string): { string }
+	local out: { string } = {}
+	local home = wslcli.home()
+	local nvm_rel = "/.nvm/versions/node"
+	local vdir = wsl_path(nvm_rel, id)
+	if home == nil or vdir == nil then
+		return out
+	end
+	local ok_list, versions = pcall(tern.fs.list, vdir)
+	if ok_list and type(versions) == "table" then
+		-- Newest first by version number (`v20.19.0` after `v22.1.0`, not by string order); a name that is no version goes last.
+		local names: { string } = {}
+		for _, v in ipairs(versions) do
+			table.insert(names, tostring(v))
+		end
+		local function key(v: string): number
+			local a, b, c = string.match(v, "^v?(%d+)%.(%d+)%.(%d+)")
+			if a == nil then
+				return -1
+			end
+			return (tonumber(a) :: number) * 1e8 + (tonumber(b) :: number) * 1e4 + (tonumber(c) :: number)
+		end
+		table.sort(names, function(x: string, y: string): boolean
+			local kx, ky = key(x), key(y)
+			if kx ~= ky then
+				return kx > ky
+			end
+			return x < y
+		end)
+		for _, v in ipairs(names) do
+			table.insert(out, home .. nvm_rel .. "/" .. v .. "/bin")
+		end
+	end
+	return out
+end
+
+-- The Linux path of `name` in the WSL home, or nil.
+function wslcli.bin(name: string, id: string): string?
+	local home = wslcli.home()
+	if home == nil then
+		return nil
+	end
+	-- The folder is listed and the name looked for in it: a CLI there is often a symlink to an absolute Linux path
+	-- (`~/.local/bin/codex`), which a stat from Windows follows into a path that does not exist.
+	local function present(rel: string): boolean
+		local dir = wsl_path(rel, id)
+		if dir == nil then
+			return false
+		end
+		local ok_list, names = pcall(tern.fs.list, dir)
+		if ok_list and type(names) == "table" then
+			for _, n in ipairs(names) do
+				if n == name then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	for _, rel in ipairs(wslcli.rels) do
+		if present(rel) then
+			return home .. rel .. "/" .. name
+		end
+	end
+	for _, dir in ipairs(wslcli.nvm_dirs(id)) do
+		local rel = string.sub(dir, #home + 1)
+		if present(rel) then
+			return dir .. "/" .. name
+		end
+	end
+	return nil
+end
+
+-- The command line that runs `linux_bin` with `args` inside the fallback distro. PATH: the CLI's own folder, the usual
+-- CLI folders of the WSL home and the newest nvm `bin` (a Node CLI needs `node`), then the system folders.
+function wslcli.argv(linux_bin: string, args: { string }, id: string): { string }?
+	local sysroot = env_nonempty("SystemRoot")
+	local distro = wsl_distro
+	local home = wslcli.home()
+	local dir = string.match(linux_bin, "^(.*)/[^/]+$")
+	if distro == nil or sysroot == nil or home == nil or dir == nil then
+		return nil
+	end
+	local path: { string } = { dir }
+	for _, rel in ipairs(wslcli.rels) do
+		table.insert(path, home .. rel)
+	end
+	local nvm = wslcli.nvm_dirs(id)
+	if nvm[1] then
+		table.insert(path, nvm[1])
+	end
+	table.insert(path, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	local argv = {
+		sysroot .. "\\System32\\wsl.exe", "-d", distro, "--cd", "~", "-e", "env",
+		"PATH=" .. table.concat(path, ":"),
+		linux_bin,
+	}
+	for _, a in ipairs(args) do
+		table.insert(argv, a)
+	end
+	return argv
+end
+
 -- Turn on without a valid `wsl` key (only after Confirm). The root `\\wsl.localhost` cannot be listed on Windows, so a
 -- short fixed list of the usual distro names is probed (`<name>\home`, which starts a stopped distro): the (distro,
 -- home) whose home has a known login file (stat only; nothing is read here). Exactly one is used; several or none are
@@ -1387,7 +1520,7 @@ local WSL_DISTRO_NAMES = {
 	"Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04", "Ubuntu-20.04", "Debian", "kali-linux",
 	"openSUSE-Tumbleweed", "openSUSE-Leap-15.6", "archlinux", "FedoraLinux-42",
 }
-local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.gemini/oauth_creds.json", WSL_GH_HOSTS_REL }
+local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.gemini/oauth_creds.json", WSL_GH_HOSTS_REL, "/.codex/auth.json", "/.local/bin/agy" }
 local function wsl_discover(): ({ distro: string, home: string }?, string?)
 	local hits: { { distro: string, home: string } } = {}
 	for _, d in ipairs(WSL_DISTRO_NAMES) do
@@ -1478,6 +1611,23 @@ local function find_bin(name: string): string?
 	return nil
 end
 
+-- What runs `agy`: the Windows binary, else (WSL fallback on) the one in the WSL home. Second value: it is the WSL one.
+function wslcli.agy(): ({ string }?, boolean)
+	local bin = find_bin("agy")
+	if bin then
+		local argv = { bin }
+		for _, arg in ipairs(AGY_ARGS) do
+			table.insert(argv, arg)
+		end
+		return argv, false
+	end
+	local linux_bin = wslcli.bin("agy", "agy")
+	if linux_bin then
+		return wslcli.argv(linux_bin, AGY_ARGS, "agy"), true
+	end
+	return nil, false
+end
+
 local function poll_agy()
 	if unloaded or agy_in_flight or not detected.agy then
 		return
@@ -1488,19 +1638,19 @@ local function poll_agy()
 	end
 	agy_in_flight = true
 
-	local bin = find_bin("agy")
-	if not bin then
+	local argv, from_wsl = wslcli.agy()
+	if not argv then
 		agy_in_flight = false
 		return
 	end
-	local argv = { bin }
-	for _, arg in ipairs(AGY_ARGS) do
-		table.insert(argv, arg)
-	end
 
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS }, function(res)
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS, cwd = if from_wsl then home_dir() else nil }, function(res)
 		agy_in_flight = false
 		if unloaded or not detected.agy then
+			return
+		end
+		-- WSL fallback turned off while this run was going: its answer is dropped.
+		if from_wsl and wsl_root == nil then
 			return
 		end
 		if res.timed_out or res.status ~= 0 then
@@ -1521,8 +1671,9 @@ local function poll_agy()
 		end
 
 		clear_agy_error()
+		parsed.wsl = if from_wsl then true else nil
 		latest.agy = parsed
-		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms })
+		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms, wsl = parsed.wsl })
 		refresh_ui()
 	end)
 
@@ -1728,7 +1879,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	end
 	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
 	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
-	local ok_logo, has_logo = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/providers/" .. logo .. ".svg")
+	local ok_logo, has_logo = pcall(tern.fs.exists, "icons/providers/" .. logo .. ".svg")
 	local known = ok_logo and has_logo == true
 	return {
 		id = id,
@@ -2428,12 +2579,13 @@ type SubState = {
 	hidden: boolean, -- true until the vendor answers with a subscription
 	last_err: string?,
 	last_msg: string?,
+	wsl: boolean?, -- the last numbers shown came from the WSL home (kept when a later answer drops the sample)
 }
 
 -- The registry and its fetchers. Inside a block: a Luau function has at most 200 locals.
 local SUB_PROVIDERS: { SubProvider } = {}
 -- The running `codex app-server`, stopped on unload.
-local codex_proc: { child: any } = { child = nil }
+local codex_proc: { child: any, wsl: boolean? } = { child = nil, wsl = nil }
 local stop_child: (child: any) -> ()
 do
 local CODEX_TIMEOUT_MS = 20000
@@ -2618,6 +2770,25 @@ stop_child = function(child: any)
 	end)
 end
 
+-- What runs `codex app-server`: a CLI that is found, in Windows or (WSL fallback on) in the WSL home, preferring one
+-- with a login file (`auth.json`, only checked to exist) and Windows over WSL. A CLI without a login still counts: its
+-- own answer ("authentication required") then hides the section, as for an API-key login. Second value: it is the WSL one.
+function wslcli.codex(): ({ string }?, boolean)
+	local bin = find_bin("codex")
+	local dir = codex_home()
+	local win_login = bin ~= nil and dir ~= nil and path_exists(dir .. "/auth.json")
+	local linux_bin = wslcli.bin("codex", "codex")
+	local auth = wsl_path("/.codex/auth.json", "codex")
+	local wsl_login = linux_bin ~= nil and auth ~= nil and path_exists(auth)
+	if win_login or (bin ~= nil and not wsl_login) then
+		return { bin :: string, "app-server" }, false
+	end
+	if linux_bin ~= nil then
+		return wslcli.argv(linux_bin, { "app-server" }, "codex"), true
+	end
+	return nil, false
+end
+
 -- Codex answers only while its stdin stays open, so it is spawned, asked, and stopped once the answer (id 2)
 -- is in. The plugin never reads ~/.codex/auth.json; app-server uses the CLI's own login.
 local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
@@ -2625,8 +2796,8 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	local bin = find_bin("codex")
-	if not bin then
+	local argv, from_wsl = wslcli.codex()
+	if not argv then
 		done({ kind = "none" })
 		return
 	end
@@ -2641,6 +2812,9 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		finished = true
 		cancel_timer(guard)
 		guard = nil
+		if from_wsl then
+			out.wsl = true
+		end
 		local c = child
 		if c and not exited then
 			stop_child(c)
@@ -2654,7 +2828,7 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		end
 		done(out)
 	end
-	local ok, res = pcall(tern.process.spawn, { bin, "app-server" }, {
+	local ok, res = pcall(tern.process.spawn, argv, {
 		cwd = home_dir(),
 		-- Lines carry account details: they are parsed, never logged.
 		stdout = function(line: string)
@@ -2681,6 +2855,7 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 	end
 	child = res
 	codex_proc.child = res
+	codex_proc.wsl = from_wsl
 	guard = tern.timer(CODEX_TIMEOUT_MS, function()
 		guard = nil
 		finish({ kind = "error", err = "app-server did not answer in time", transient = true })
@@ -3411,10 +3586,9 @@ SUB_PROVIDERS = ({
 		name = "Codex",
 		logo = "openai-codex",
 		icon = "provider-openai-codex",
-		-- The CLI and its login file; the file is only checked, never read.
+		-- The CLI and its login file, in Windows or in the WSL home; the file is only checked, never read.
 		detect = function(): boolean
-			local dir = codex_home()
-			return find_bin("codex") ~= nil and dir ~= nil and path_exists(dir .. "/auth.json")
+			return wslcli.codex() ~= nil
 		end,
 		fetch = fetch_codex,
 		parse = parse_codex_reply,
@@ -3530,6 +3704,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		st.last_msg = nil
 		st.hidden = false
 		st.sample = { ok = true, windows = out.windows or {}, blocked = out.blocked, plan = out.plan, wsl = out.wsl, observed_ms = now_ms }
+		st.wsl = out.wsl
 		if not subs_cfg.seen[p.id] then
 			subs_cfg.seen[p.id] = true
 			kv_set(subs_cfg.seen_key, subs_cfg.seen)
@@ -3669,6 +3844,7 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 	local wait, saved = polls.wait(p.id)
 	if type(saved) == "table" and saved.ok == true and type(saved.windows) == "table" and type(saved.observed_ms) == "number" then
 		fresh.sample = saved :: any
+		fresh.wsl = (saved :: any).wsl
 		fresh.hidden = false
 	end
 	polls.resume(fresh, wait, poll_sub, p.id)
@@ -4085,7 +4261,7 @@ local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, to
 end
 
 local function agy_rows(a: AgySample, now_ms: number): { WidgetCardRow }
-	return window_rows("Antigravity", agy_windows(a), now_ms)
+	return window_rows("Antigravity", agy_windows(a), now_ms, nil, if a.wsl then "WSL" else nil)
 end
 
 -- "Login expired" for a CLI login, "Key rejected" for an API key.
@@ -4717,8 +4893,8 @@ local sources: {
 } = {
 	list = {
 		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the login saved in macOS (Keychain)) and sends its token to api.anthropic.com every 5 min." },
-		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints. The plugin sends nothing itself." },
-		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex." },
+		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
+		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login)." },
 		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Reads the Copilot editor login or `gh auth token` and sends it to api.github.com as VS Code Copilot Chat every 5 min." },
 		{ id = "gemini", name = "Gemini", logo = "gemini", does = "Reads ~/.gemini/oauth_creds.json and sends its token to cloudcode-pa.googleapis.com as Gemini CLI every 5 min." },
 		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
@@ -4885,7 +5061,7 @@ do
 			end
 			return "Connected", "ok"
 		elseif st.last_err == "none" then
-			return "No subscription on this login", "warn"
+			return "Login required", "warn"
 		elseif smp and smp.expired then
 			return sub_expired_text(p), "warn"
 		elseif st.last_err then
@@ -5029,8 +5205,8 @@ do
 				table.insert(rows, {
 					id = "src-wsl-ask",
 					label = if wsl_configured ~= nil
-						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " when Windows has none; this may start that distro.")
-						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there.",
+						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " and runs agy and codex there with wsl.exe when Windows has none; this may start that distro.")
+						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there. Once on, agy and codex run there with wsl.exe when Windows has none.",
 					text = " ",
 					tone = "src-ask",
 					actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
@@ -5118,7 +5294,7 @@ local function render_agents(): WidgetView?
 
 	local a = latest.agy
 	if a then
-		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a), observed = a.observed_ms })
+		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a), observed = a.observed_ms, tag = if a.wsl then "WSL" else nil })
 	end
 
 	for _, p in ipairs(SUB_PROVIDERS) do
@@ -5344,8 +5520,9 @@ local function render_agents(): WidgetView?
 		-- With the logo file here, an em space before the API figure holds the logo, and the title names the text
 		-- before it (`‹42%›`): the window's sheet sets that text, unseen, before the logo to place it. Only a fixed
 		-- set of texts has a rule (window.luau); others keep the logo after the figures.
+		-- Relative to the plugin's directory (a linked plugin's `tern.plugin.dir` may be a verbatim UNC path; see window.luau).
 		local function file(rel: string): boolean
-			local ok_fs, found = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/" .. rel)
+			local ok_fs, found = pcall(tern.fs.exists, "icons/" .. rel)
 			return ok_fs and found == true
 		end
 		local n = tonumber(string.match(head, "^(%d+)%%$"))
@@ -5602,6 +5779,11 @@ sources.act = function(row: string, act: string): boolean
 		kv_set(WSL_FOUND_KV, nil)
 		wsl_root, wsl_distro, wsl_note = nil, nil, nil
 		tern.log.info("agent-quota: WSL fallback off")
+		-- A `codex app-server` still running inside WSL is stopped; its answer would be dropped anyway.
+		if codex_proc.child and codex_proc.wsl then
+			stop_child(codex_proc.child)
+			codex_proc.child = nil
+		end
 		local dropped_history = false
 		local c = latest.claude
 		local claude_wsl = c ~= nil and c.wsl == true
@@ -5614,9 +5796,19 @@ sources.act = function(row: string, act: string): boolean
 				dropped_history = true
 			end
 		end
+		local ag = latest.agy
+		if ag ~= nil and ag.wsl == true then
+			latest.agy = nil
+			last_agy_err = nil
+			polls.drop("agy")
+			if history.agy then
+				history.agy = nil
+				dropped_history = true
+			end
+		end
 		for _, p in ipairs(SUB_PROVIDERS) do
 			local st = sub_state[p.id]
-			if st and st.sample and st.sample.wsl then
+			if st and ((st.sample and st.sample.wsl) or st.wsl) then
 				polls.drop(p.id)
 				set_sub_present(p, false, nil)
 				if history[p.id] then
@@ -5928,7 +6120,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 		local a = latest.agy
 		if a then
 			local stale = if last_agy_err then "Last refresh failed; showing earlier numbers." else nil
-			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms))
+			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms, if a.wsl then "WSL" else nil))
 		elseif last_agy_err then
 			table.insert(subs, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", last_agy_msg))
 		else
@@ -6300,7 +6492,8 @@ local function set_detected(name: string, found: boolean)
 				poll_claude()
 			end
 		else
-			if wait > 0 and type(saved) == "table" and type(saved.entries) == "table" then
+			-- Numbers that came from WSL are restored even when the next ask is already due: Turn off must find and drop them.
+			if type(saved) == "table" and type(saved.entries) == "table" and (wait > 0 or saved.wsl == true) then
 				latest.agy = saved :: any
 			end
 			if wait > 0 then
@@ -6357,7 +6550,6 @@ detect_once = function()
 		restore_claude()
 	end
 	gate.on, gate.broken, gate.off = on, broken, off
-	set_detected("agy", on.agy == true and find_bin("agy") ~= nil)
 	-- Guarded so a surprise in user config can never stop the detection timer.
 	local ok_credit, credit_res = pcall(detect_credit_providers)
 	if not ok_credit then
@@ -6365,6 +6557,8 @@ detect_once = function()
 	elseif credit_res then
 		refresh_ui()
 	end
+	-- After detect_credit_providers: that is where the WSL fallback (`wsl_root`) is applied, which `agy` may need.
+	set_detected("agy", on.agy == true and wslcli.agy() ~= nil)
 	local ok_subs, subs_res = pcall(detect_subs)
 	if not ok_subs then
 		tern.log.warn("agent-quota: subscription detection failed")
@@ -6419,7 +6613,7 @@ detect_once = function()
 	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
 	local found: { [string]: boolean } = {}
 	found.claude = claude_login or find_bin("claude") ~= nil
-	found.agy = find_bin("agy") ~= nil
+	found.agy = wslcli.agy() ~= nil
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
 			local ok_d, hit = pcall(p.detect)

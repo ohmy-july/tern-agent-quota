@@ -2,6 +2,24 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-12
+
+### Added
+
+- The WSL fallback also covers `agy` and Codex. When Windows has no `agy`, or no Codex CLI, and the fallback is on, the plugin finds the CLI under the WSL home (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/bin`, `~/.nvm/versions/node/*/bin`; the folders are listed, which also finds a CLI that is a symlink (a stat from Windows follows an absolute Linux link target and misses it), and nothing is run to find it) and runs it through `wsl.exe -d <distro> --cd ~ -e env PATH=… <cli> …`, without a shell. The PATH is the CLI's own folder, those folders, the newest nvm Node `bin` (by version number) and the system folders, so a Node CLI finds its `node`; `agy` runs from the home folder. Windows is checked first, as for the login files. For Codex a CLI is enough; one with a login file (`auth.json`) is preferred, and `CODEX_HOME` set inside WSL is not read.
+- The card is marked **WSL** (hover card, block card and bar). **Turn off** drops those numbers and their graph history, stops a `codex app-server` running inside WSL, and ignores the answer of an `agy` run already started (it cannot be stopped; at most 45 s). The saved numbers keep their WSL mark across a reload.
+- Codex is detected when its CLI is found, with or without a login file (Windows, WSL, macOS and Linux). A source that answers but has no subscription usage to show (no login, or an API-key login) reads *Login required* in the Sources list; it used to read *No subscription on this login*.
+- The Confirm line of the WSL fallback row says that `agy` and `codex` are run there. Turn on without a `wsl` setting also counts `~/.codex/auth.json` and `~/.local/bin/agy` when it looks for the WSL home.
+
+### Fixed
+
+- A plugin linked to a WSL path (`tern plugin link`) lost its logos on Windows, and its plugin-folder `config.json` was ignored: `tern.plugin.dir` is then a verbatim `\\?\UNC\…` path, where a joined `/` is not a separator. The logo files and `config.json` are now named relative to the plugin folder (on Windows; macOS and Linux keep the absolute path).
+- **Turn off** of the WSL fallback also drops the numbers and graph history of a source (Copilot, Codex) whose WSL numbers were replaced by an expired-login or no-subscription answer, and after a reload; before, that history stayed.
+
+### Changed
+
+- The plugin used to run nothing inside WSL; with the fallback on it now runs `agy` and `codex` there (this is why the minor version goes up). The user must connect those sources as before.
+
 ## [0.8.1] - 2026-12-11
 
 ### Fixed
