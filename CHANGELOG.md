@@ -39,6 +39,10 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 - The hover card read the saved order from kv several times per draw; it reads it once and keeps it until a move, to stay clear of Tern's 4 ms budget for drawing a card (see the open issue about the pause after a reload).
 
+## [0.7.0] - 2026-12-11
+
+Not released on its own: the provider-order work was numbered 0.7.0 on its branch and renumbered 0.8.0 before it was merged. See 0.8.0.
+
 ## [0.6.2] - 2026-12-11
 
 ### Changed

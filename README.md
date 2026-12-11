@@ -8,7 +8,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 
 Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax, plus OpenGateway, OpenRouter and your own credit APIs
 
-![Agent quota hover card above Tern's widget bar, dark theme](https://github.com/user-attachments/assets/c855c283-ce38-42df-9099-643409263bdf)
+![Agent quota hover card above Tern's widget bar, dark theme](https://github.com/user-attachments/assets/7a2827e4-db7c-4391-9f83-6f62d13572c0)
 
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 ![Tern plugin](https://img.shields.io/badge/Tern-plugin-8A2BE2)
@@ -42,9 +42,9 @@ git clone https://github.com/ohmy-july/tern-agent-quota
 tern plugin link ./tern-agent-quota
 ```
 
-Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**.
+Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it: the card starts as **Connect your sources**. Click **Connect** next to a source, read what it will do, then **Confirm**. Each source says what it will read, run and send before you confirm it:
 
-![The Sources list asking to confirm a source before anything is run, light theme](https://github.com/user-attachments/assets/ced3fd01-557e-4cd6-83a5-21ce13107608)
+![The Sources list asking to confirm Antigravity before its command is run, light theme](https://github.com/user-attachments/assets/ced3fd01-557e-4cd6-83a5-21ce13107608)
 
 You can also turn sources on in [`config.json`](#%EF%B8%8F-configuration) instead of clicking:
 
@@ -82,7 +82,7 @@ On Windows the Sources list also has a **WSL fallback** row; see `wsl` under [Co
 <details>
 <summary><b>States, after connecting, and what turns a source on</b></summary>
 
-**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *No subscription on this login*, *Credit unavailable*, *No login found* / *No API key found*, or *Error: …*.
+**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *No subscription on this login*, *Unavailable*, *Credit unavailable*, *No login found* / *No API key found* (*No Claude Code login found*), Claude's own reasons (e.g. *Mac blocked the Claude login*, *Can't reach Anthropic, retrying later…*), or *Error: …*.
 
 **After connecting,** the card is the usual one (numbers first), in two groups, *Subscriptions* and *API credit*, with one more row at the bottom: *Sources · N connected* (and *· M new* when a found source is not connected yet) with **Manage**, which opens the list again; **Done** closes it. The list stays open until **Done**: Tern tells a plugin nothing when its card opens or closes, so the plugin cannot reset it when the card is closed and opened again. A connected source that has no numbers yet (checking, no subscription, an expired login) keeps a one-line row in its group, so it never just disappears. The bar picks a subscription by itself only once it has shown numbers.
 
@@ -190,22 +190,24 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
-![The Agent quota widget in its bar, ring, graph and text styles](https://github.com/user-attachments/assets/da070ac0-3c79-4359-8fd3-ac2eef735388)
+![The Agent quota widget in its bar, ring, graph and text styles](https://github.com/user-attachments/assets/70c76a74-4f0a-43ef-9055-93aa3c0e4947)
 
-A subscription widget reads `Not connected` until you connect it, then `Not detected` while its login or key is missing and `No usage yet` until it has numbers; a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
+The quota widgets offer the `bar`, `ring`, `graph` and `text` styles; the credit widgets only `text`.
+
+A subscription widget reads `Not connected` until you connect it, then `Not detected` while its login or key is missing and `No usage yet` until it has numbers (Claude's says why instead when its last ask failed, e.g. `Mac blocked the Claude login`); a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
 
 <details>
 <summary><b>How the block, hover card and bar behave</b></summary>
 
 The **Agent quota** block (palette) shows one card per source with a meter for each window, then the Sources card with the same buttons and the same Connect → Confirm step (first, when nothing is connected); `r` refreshes, and Tab or the *Used / Left* control switches the display. Claude also lists the server's per-model weekly limits. The hover cards show a gauge per window with its name and percentage above the left end, the reset countdown above the right end and a tick for how much of the window has elapsed, and scroll when taller than the window (Tern keeps 32 rows per card; past that a `+N more` row points to the block). Their header has a *Used* | *Left* switch and a refresh (round arrow) button, and stays in place while the rows scroll under it. A gauge's fill grows from the left when the card opens and moves from the old length to the new one on *Used* | *Left*; numbers that change while the card is open are drawn at once. In the *API credit* group a low or unusable balance is coloured on its amount (and gauge, when the provider reports a total), not on the provider's name. Cards only accept text rows, so `host.luau` encodes the gauge in each row's tone and `styles.css` draws it.
 
-The quota widgets offer the `bar`, `ring`, `graph` (one point per poll, up to 120) and `text` styles. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo); its gauge follows that subscription. In its hover card, click a subscription's title row or a provider's credit row to show that one; the pinned rows are the current picks, remembered per machine. Until you pick, the first subscription that has shown numbers and the first provider with money left are shown, both in your order (see **Order** below; by default the order of [Supported sources](#-supported-sources): Claude, else agy, else the others, and OpenGateway, OpenRouter, then your `providers`); a pick always wins over the order. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first in the order shown, so each stays selectable.
+The `graph` style keeps one point per poll, up to 120. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo); its gauge follows that subscription. In its hover card, click a subscription's title row or a provider's credit row to show that one; the pinned rows are the current picks, remembered per machine. Until you pick, the first subscription that has shown numbers and the first provider with money left are shown, both in your order (see **Order** below; by default the order of [Supported sources](#-supported-sources): Claude, else agy, else the others, and OpenGateway, OpenRouter, then your `providers`); a pick always wins over the order. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first in the order shown, so each stays selectable.
 
 **Order.** The *Subscriptions* group and the *API credit* group each keep their own order; the groups themselves stay where they are (subscriptions first). In the hover card, rest the pointer on a subscription's title row or a provider's credit row: two small arrows at its right end move it up or down past the next one shown (the first row's up arrow and the last row's down arrow are dimmed and do nothing); a click elsewhere on the row still picks it for the bar, and the picked row carries a pin at its right end. In the **Agent quota** block, drag a card to another place within its group. Both save the same order, per machine (kv `order`), and every view follows it: the card's sections and credit rows, the rows of connected sources still without numbers, the block's cards and the bar's choice when nothing is picked (the Sources list keeps its fixed order). A move counts among the sources shown and saves the whole group, the ones not shown included (not connected, no numbers yet): they keep their places, and a source you disconnect and connect again comes back to its saved place. A source the plugin did not know when you saved (a provider added to `config.json` later, or one new in a later version) goes after the saved ones, in the built-in order. With no saved order everything is in the built-in order, as before 0.8.0.
 
 **Old numbers.** Numbers older than 20 minutes (above every poll interval and its backoff ceiling of 15 minutes) show their age: `stale · 2h ago` on the card section, which is dimmed, `Last updated 2h ago.` in the block. The bar only dims them (a warning or error colour stays as it is) and leaves the age to the card. Older than 24 hours the bar shows `stale` in their place.
 
-**Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now (a source backing off after a rate limit is left alone).
+**Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now, at most every 15 s (a source backing off after a rate limit or an outage is left alone; Claude waits only while rate limited).
 
 </details>
 
@@ -308,7 +310,7 @@ The plugin runs in Tern's daemon, which may not have your shell's environment (s
 <details>
 <summary><b>Subscriptions: credentials and endpoints</b></summary>
 
-Each one is an entry in `SUB_PROVIDERS` in `host.luau` (id, name, logo, detection, fetch, parser), plus a line in the Sources list (`sources.list`) saying what Connect does; polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`), its place in the order (its place in `SUB_PROVIDERS`; after the sources of an order saved before it existed, until the user moves it) and the graph history are generic. When a login has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again; after a first success the earlier numbers stay, marked.
+Each one is an entry in `SUB_PROVIDERS` in `host.luau` (id, name, logo, detection, fetch, parser), plus a line in the Sources list (`sources.list`) saying what Connect does; polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`), its place in the order (its place in `SUB_PROVIDERS`; after the sources of an order saved before it existed, until the user moves it) and the graph history are generic. When a login has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again; Gemini keeps its earlier numbers, marked (as does Claude), the others drop them.
 
 Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT login) means *No subscription on this login*, "failed to fetch" is a passing failure (a 401 inside it means *Login expired*). An answer that normally means "no subscription" (Copilot 403/404, a non-zero MiniMax status) counts as a failure for a source that has answered before. When Copilot answers "no Copilot" to the GitHub CLI's token, the plugin remembers that (kv `copilot_gh_none`) and does not ask gh or send that token again until *Refresh* or a change to `hosts.yml`. When `gh auth token` fails (not signed in, timed out), gh is not asked again until *Refresh*; earlier numbers stay. An editor-plugin token rejected with 401 falls back to the GitHub CLI's.
 
