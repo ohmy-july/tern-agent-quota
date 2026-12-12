@@ -244,7 +244,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...main
+[0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
 [0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b
 [0.11.2]: https://github.com/ohmy-july/tern-agent-quota/compare/a7bde32...b8b87cf
 [0.11.1]: https://github.com/ohmy-july/tern-agent-quota/compare/526822a...a7bde32
