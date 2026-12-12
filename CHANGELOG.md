@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.1] - 2026-12-12
+
+### Fixed
+
+- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; the bar picks stay kept and show an outside change only after the next plugin write; reload after adding a logo, as before. The draw makes none of those calls in the steady state (1-2 calls on the first draw after a pick, move, Connect/Disconnect or a new provider). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
+
 ## [0.11.0] - 2026-12-12
 
 ### Added

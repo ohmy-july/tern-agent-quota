@@ -124,17 +124,40 @@ local function native_path(path: string): string
 	return (string.gsub(path, "/", PLATFORM.dir_sep))
 end
 
--- kv reads and writes never throw: a failed read is nil, a failed write is dropped.
-local function kv_get(key: string): any
-	local ok, v = pcall(tern.kv.get, key)
-	if ok then
+-- kv reads and writes never throw: a failed read is nil, a failed write is dropped. The keys the hover card reads on
+-- every draw (the bar picks, `connected` and `disconnected`) are read once and kept: a kv read is a host call that can
+-- take most of a millisecond, and a widget draw has 4 ms. kv_set drops the kept value, so the next read asks kv again.
+-- Another writer of kv.json is not seen by the draw (kept value). `fresh` reads kv again and replaces the kept value (a
+-- failed read keeps nothing); it is used where consent is decided or written (the detection pass, the Connect and
+-- Disconnect handlers, and gate.enabled before each poll sends) and where a pin is cleared (forget_source). Never on the draw.
+local kv_get: (key: string, fresh: boolean?) -> any
+local kv_set: (key: string, value: any) -> ()
+do
+	local KEPT_KEYS: { [string]: boolean } = { pin_sub = true, pin_api = true, connected = true, disconnected = true }
+	local kept: { [string]: { value: any } } = {}
+
+	kv_get = function(key: string, fresh: boolean?): any
+		if fresh then
+			kept[key] = nil
+		end
+		local hit = kept[key]
+		if hit then
+			return hit.value
+		end
+		local ok, v = pcall(tern.kv.get, key)
+		if not ok then
+			return nil
+		end
+		if KEPT_KEYS[key] then
+			kept[key] = { value = v }
+		end
 		return v
 	end
-	return nil
-end
 
-local function kv_set(key: string, value: any)
-	pcall(tern.kv.set, key, value)
+	kv_set = function(key: string, value: any)
+		kept[key] = nil
+		pcall(tern.kv.set, key, value)
+	end
 end
 
 -- Logs a source's failure once per error key: `prev` is the key recorded before this failure. The caller records the
@@ -235,8 +258,8 @@ local CONFIG_NAME = "config.json"
 type Gate = {
 	ids: { [string]: boolean },
 	paths: { string },
-	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
-	clicks: () -> ({ [string]: any }, { [string]: any }),
+	scan: (fresh: boolean?) -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
+	clicks: (fresh: boolean?) -> ({ [string]: any }, { [string]: any }),
 	credit_ids: { [string]: boolean },
 	new_ids: { [string]: boolean },
 	hosts: { [string]: string },
@@ -2121,7 +2144,7 @@ type Config = {
 -- are ignored (they neither turn anything on nor count as errors); the id stays reserved (RESERVED_IDS).
 -- Returns (on, broken, off in config, pending). Pending: a symlinked config.json is still being resolved
 -- (read_file_safe); until then every source is off, quietly (no warning), as if broken.
-gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
+gate.scan = function(fresh: boolean?): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
 	-- One file as a JSON object, or nil (and whether its read is pending). A top level that is not an object (`[]`
 	-- decodes to an empty table too, so the text is checked) does not count.
 	local function read_object(path: string): (any?, boolean)
@@ -2222,7 +2245,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 		config_warn("config.json has a problem: every source (subscriptions, API credit) is off until it is fixed")
 		return {}, true, {}, false
 	end
-	local connected, disconnected = gate.clicks()
+	local connected, disconnected = gate.clicks(fresh)
 	for id, consent in pairs(connected) do
 		-- A config provider's Connect holds its url's host; another host (or a provider no longer configured) needs a
 		-- new Connect.
@@ -2241,17 +2264,17 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 end
 
 gate.enabled = function(id: string): boolean
-	local on = gate.scan()
+	local on = gate.scan(true)
 	return on[string.lower(id)] == true
 end
 
 -- kv `connected` and `disconnected`: { [id] = true | "<host>" } (a config provider's Connect holds its url's host),
 -- written only by the Confirm and Disconnect handlers.
-gate.clicks = function(): ({ [string]: any }, { [string]: any })
+gate.clicks = function(fresh: boolean?): ({ [string]: any }, { [string]: any })
 	local out: { { [string]: any } } = {}
 	for i, key in ipairs({ "connected", "disconnected" }) do
 		local set: { [string]: any } = {}
-		local raw = kv_get(key)
+		local raw = kv_get(key, fresh)
 		if type(raw) == "table" then
 			for id, flag in pairs(raw) do
 				if type(id) == "string" and string.match(id, "^[%w_%-]+$") and (flag == true or type(flag) == "string") then
@@ -2264,8 +2287,8 @@ gate.clicks = function(): ({ [string]: any }, { [string]: any })
 	return out[1], out[2]
 end
 
-local function load_config(): Config
-	local on, broken, _, pending = gate.scan()
+local function load_config(fresh: boolean?): Config
+	local on, broken, _, pending = gate.scan(fresh)
 	local cfg: Config = { key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {}, pending = pending }
 	if pending then
 		return cfg
@@ -4297,7 +4320,7 @@ end
 -- Reads the config, shell files and key files once, then (un)detects every provider. While a symlinked one is still
 -- being resolved (read_file_safe), no key is set or unset: links.settle runs the pass again.
 local function detect_credit_providers(): boolean
-	local cfg = load_config()
+	local cfg = load_config(true)
 	if cfg.pending then
 		return false
 	end
@@ -5167,8 +5190,8 @@ end
 local PIN_SUB_KEY = "pin_sub"
 local PIN_API_KEY = "pin_api"
 
-local function read_pin(key: string): string?
-	local v = kv_get(key)
+local function read_pin(key: string, fresh: boolean?): string?
+	local v = kv_get(key, fresh)
 	return if type(v) == "string" then v else nil
 end
 
@@ -5321,6 +5344,7 @@ local sources: {
 	act: (row: string, act: string) -> boolean,
 	block: (connected: number) -> Node,
 	claude_problem: () -> (string?, string?, string?),
+	api_logo: (p: CreditProvider?) -> boolean,
 } = {
 	list = {
 		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the login saved in macOS (Keychain)) and sends its token to api.anthropic.com every 5 min." },
@@ -5386,8 +5410,37 @@ local sources: {
 		end
 		return nil, nil, nil
 	end,
+	api_logo = function(_p: CreditProvider?): boolean
+		return false
+	end,
 }
 do
+	-- Whether window.luau draws API provider `p`'s logo in the bar (the files it looks for; relative to the plugin's
+	-- directory: a linked plugin's `tern.plugin.dir` may be a verbatim UNC path, see window.luau). Each file is asked
+	-- once per load, as window.luau does (README: reload after adding a logo): on a linked plugin under
+	-- \\wsl.localhost one tern.fs.exists takes milliseconds, and the widget draw that asks has 4 ms.
+	local logo_files: { [string]: boolean } = {}
+	local function logo_file(rel: string): boolean
+		local known = logo_files[rel]
+		if known == nil then
+			local ok_fs, there = pcall(tern.fs.exists, "icons/" .. rel)
+			if not ok_fs then
+				return false
+			end
+			known = there == true
+			logo_files[rel] = known
+		end
+		return known
+	end
+	sources.api_logo = function(p: CreditProvider?): boolean
+		if not p then
+			return false
+		end
+		local logo = p.logo or p.id
+		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
+		return (ruled and logo_file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and logo_file("openrouter.svg")) or (logo == "opengateway" and logo_file("opengateway-light.svg"))
+	end
+
 	-- The credit provider behind a lower-case source id (built-in or from config.json).
 	local function provider(id: string): CreditProvider?
 		for _, p in ipairs(credit_providers) do
@@ -5954,17 +6007,10 @@ local function render_agents(): WidgetView?
 		-- With the logo file here, an em space before the API figure holds the logo, and the title names the text
 		-- before it (`‹42%›`): the window's sheet sets that text, unseen, before the logo to place it. Only a fixed
 		-- set of texts has a rule (window.luau); others keep the logo after the figures.
-		-- Relative to the plugin's directory (a linked plugin's `tern.plugin.dir` may be a verbatim UNC path; see window.luau).
-		local function file(rel: string): boolean
-			local ok_fs, found = pcall(tern.fs.exists, "icons/" .. rel)
-			return ok_fs and found == true
-		end
 		local n = tonumber(string.match(head, "^(%d+)%%$"))
 		local fixed = head == "" or (n ~= nil and n <= 100) or head == "…" or head == "stale" or head == "Unavailable" or head == "Login expired" or head == "Key rejected"
-		-- The API branch above added exactly one part, the last. The files are the ones window.luau draws.
-		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
-		local drawn = (ruled and file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and file("openrouter.svg")) or (logo == "opengateway" and file("opengateway-light.svg"))
-		if fixed and drawn then
+		-- The API branch above added exactly one part, the last.
+		if fixed and sources.api_logo(api) then
 			parts[#parts] = "\u{2003}\u{2002}" .. parts[#parts]
 			table.insert(named, "‹" .. head .. "› API:" .. logo)
 		else
@@ -6141,7 +6187,7 @@ end
 -- Disconnect), `ask:<id>` (Confirm, Cancel), `src-wsl` (Turn on, Turn off), `src-wsl-ask` (Confirm, Cancel). Returns true when it took the click.
 sources.act = function(row: string, act: string): boolean
 	local function save_clicks(id: string, connect: boolean)
-		local connected, disconnected = gate.clicks()
+		local connected, disconnected = gate.clicks(true)
 		-- A config provider's consent holds the host its key goes to (see gate.scan).
 		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id]
 		connected[id] = if not connect then nil elseif custom then gate.hosts[id] else true
@@ -6152,7 +6198,7 @@ sources.act = function(row: string, act: string): boolean
 	-- Disconnect: what the source left behind goes, and work still in flight is stopped or its answer dropped
 	-- (callbacks check that the source is still detected; detection then drops its state and timers).
 	local function forget_source(id: string)
-		if read_pin(PIN_SUB_KEY) == id then
+		if read_pin(PIN_SUB_KEY, true) == id then
 			kv_set(PIN_SUB_KEY, nil)
 		end
 		if subs_cfg.seen[id] then
@@ -6180,7 +6226,7 @@ sources.act = function(row: string, act: string): boolean
 		-- An API credit provider: its pick, saved balance and key_command result.
 		for _, cp in ipairs(credit_providers) do
 			if string.lower(cp.id) == id then
-				if read_pin(PIN_API_KEY) == cp.id then
+				if read_pin(PIN_API_KEY, true) == cp.id then
 					kv_set(PIN_API_KEY, nil)
 				end
 				polls.drop("credit:" .. cp.id)
@@ -6291,7 +6337,7 @@ sources.act = function(row: string, act: string): boolean
 		end
 		gate.managing = true
 		-- The config may have changed since the row was drawn: read it again before deciding.
-		local cur = load_config()
+		local cur = load_config(true)
 		if cur.broken then
 			refresh_ui()
 			return true
@@ -6981,7 +7027,7 @@ detect_once = function()
 	if unloaded then
 		return
 	end
-	local on, broken, off, pending = gate.scan()
+	local on, broken, off, pending = gate.scan(true)
 	if pending then
 		return
 	end
@@ -7107,3 +7153,8 @@ end
 
 run_detection()
 tick()
+-- The hover card's first draw follows the load: the saved order, the bar picks and the picked provider's logo file
+-- are read here, under the load's 2 s budget, not in that draw (detection has read `connected` and `disconnected`).
+order.get("sub")
+shown_sub()
+sources.api_logo(shown_api())
