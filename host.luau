@@ -6417,7 +6417,7 @@ sources.act = function(row: string, act: string): boolean
 	return true
 end
 
--- === Quota Block ===
+do -- === Quota Block ===
 -- Built from Tern's own kinds only (no stylesheet), laid out like its usage cards.
 
 local function keyed(node: any, key: string): any
@@ -6768,7 +6768,7 @@ tern.block.define("quota", {
 tern.on("pane_exited", function(ev: PaneExitedEvent)
 	quota_blocks[ev.pane] = nil
 end)
-
+end
 -- === Scheduling & Widgets ===
 
 
