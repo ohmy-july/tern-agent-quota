@@ -189,11 +189,11 @@ end
 -- default on, Off is kv `wsl_off`, `wsl_root` is then nil too, and `wsl_configured` keeps the root to turn it on again.
 -- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a login file (wsl_discover,
 -- only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
-local wsl_root: string? = nil
-local wsl_configured: string? = nil
-local wsl_distro: string? = nil
-local wsl_cfg_distro: string? = nil -- the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
-local wsl_note: string? = nil -- why the last Turn on found nothing (shown on the row; memory only)
+type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_in_flight: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string }
+-- Mutable chunk-scope state lives in this one table (a main chunk may hold only 200 register locals); a field the type marks optional starts nil.
+-- rt.wsl_cfg_distro: the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
+-- rt.wsl_note: why the last Turn on found nothing (shown on the row; memory only)
+local rt: RtState = { claude_in_flight = false, agy_in_flight = false, unloaded = false, claude_delay_ms = 0, last_manual_ms = 0, display_mode = "used" } -- claude_delay_ms and display_mode are set again where they used to be declared
 local WSL_OFF_KV = "wsl_off"
 local WSL_FOUND_KV = "wsl_found" -- { distro, home } found by Turn on, used only without a `wsl` key in config.json
 -- `gate.pending.id` of a waiting "turn on" (not a source id shape, so no source can share it).
@@ -224,15 +224,15 @@ end
 
 -- The effective WSL root and distro: `wsl_configured` (from config.json) unless Off; without it the one found by Turn on.
 local function wsl_apply(cfg_root: string?, cfg_distro: string?)
-	wsl_configured = cfg_root
-	wsl_cfg_distro = if cfg_root ~= nil then cfg_distro else nil
-	wsl_root, wsl_distro = nil, nil
+	rt.wsl_configured = cfg_root
+	rt.wsl_cfg_distro = if cfg_root ~= nil then cfg_distro else nil
+	rt.wsl_root, rt.wsl_distro = nil, nil
 	if not PLATFORM.wsl then
 		return
 	end
 	if cfg_root ~= nil then
 		if not wsl_is_off() then
-			wsl_root, wsl_distro = cfg_root, cfg_distro
+			rt.wsl_root, rt.wsl_distro = cfg_root, cfg_distro
 		end
 		return
 	end
@@ -240,7 +240,7 @@ local function wsl_apply(cfg_root: string?, cfg_distro: string?)
 	if type(raw) == "table" then
 		local root = wsl_root_for(raw.distro, raw.home)
 		if root then
-			wsl_root, wsl_distro = root, raw.distro
+			rt.wsl_root, rt.wsl_distro = root, raw.distro
 		end
 	end
 end
@@ -318,10 +318,10 @@ local gate: Gate = {
 -- while `id` is off in config.json (or config.json is broken). Touching the path can start the distro, so a source
 -- that is off never gets one; a source not connected yet still does, so a WSL-only login can be found and connected.
 local function wsl_path(rel: string, id: string): string?
-	if wsl_root == nil or gate.broken or gate.off[id] then
+	if rt.wsl_root == nil or gate.broken or gate.off[id] then
 		return nil
 	end
-	return wsl_root .. (string.gsub(rel, "/", "\\"))
+	return rt.wsl_root .. (string.gsub(rel, "/", "\\"))
 end
 
 local CLAUDE_POLL_MS = 300 * 1000
@@ -586,20 +586,20 @@ do
 end
 -- Subscription sources found on this machine; refreshed every DETECT_MS by run_detection.
 local detected: { [string]: boolean } = { claude = false, agy = false }
-local detect_timer: TimerHandle? = nil
-local claude_timer: TimerHandle? = nil
-local agy_timer: TimerHandle? = nil
-local claude_delay_ms = CLAUDE_POLL_MS
-local claude_in_flight = false
-local agy_in_flight = false
-local unloaded = false
+-- Poll state lives in `rt` (see RtState): detect_timer, claude_timer and agy_timer are the pending timers,
+-- claude_in_flight and agy_in_flight guard a request that is running, unloaded is set by the unload hook,
+-- claude_delay_ms is the current Claude poll delay (set from CLAUDE_POLL_MS on the next line),
+rt.claude_delay_ms = CLAUDE_POLL_MS
+-- last_claude_err and last_agy_err are the last error keys, last_claude_msg and last_agy_msg their texts,
+-- tick_timer is the ring tick timer, last_manual_ms the time of the last manual refresh,
+-- display_mode the used/left setting (set from kv below, after read_display_mode).
 
-local last_claude_err: string? = nil
-local last_agy_err: string? = nil
-local last_claude_msg: string? = nil
-local last_agy_msg: string? = nil
-local tick_timer: TimerHandle? = nil
-local last_manual_ms = 0
+-- The optional fields of RtState start nil; false and 0 come from the constructor.
+
+
+
+
+
 
 local DISPLAY_KV_KEY = "display"
 
@@ -611,7 +611,7 @@ local function read_display_mode(): string
 	return "used"
 end
 
-local display_mode: string = read_display_mode()
+rt.display_mode = read_display_mode()
 
 local function round(n: number): number
 	return math.floor(n + 0.5)
@@ -756,7 +756,7 @@ local function prune_quota_blocks()
 end
 
 local function refresh_quota_blocks()
-	if unloaded then
+	if rt.unloaded then
 		return
 	end
 	prune_quota_blocks()
@@ -840,7 +840,7 @@ local function read_file_safe(path: string): (string?, string?, boolean)
 		links.pending[path] = true
 		local started = pcall(tern.process.run, { "realpath", path }, { timeout_ms = 2000 }, function(r)
 			links.pending[path] = nil
-			if unloaded then
+			if rt.unloaded then
 				return
 			end
 			local prev = links.by_path[path]
@@ -930,14 +930,14 @@ end
 -- === Claude ===
 
 local function set_claude_error(err_key: string, msg: string)
-	last_claude_msg = msg
-	local prev = last_claude_err
-	last_claude_err = err_key
+	rt.last_claude_msg = msg
+	local prev = rt.last_claude_err
+	rt.last_claude_err = err_key
 	warn_once(prev, err_key, "claude", msg)
 end
 
 local function clear_claude_error()
-	last_claude_err = nil
+	rt.last_claude_err = nil
 end
 
 local function parse_claude_window(raw: any): ClaudeWindow?
@@ -1036,7 +1036,7 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 	-- No answer, a rate limit or a server error: the earlier numbers stay, and the next ask backs off (at least
 	-- Retry-After). The error key says which (sources.claude_problem words it).
 	local function transient(err_key: string, msg: string, headers: any)
-		local had = last_claude_err
+		local had = rt.last_claude_err
 		local prev = latest.claude
 		set_claude_error(err_key, msg)
 		-- The server refused this same token before (401/403): it stays "Login expired" (a 429 still notes its retry
@@ -1052,11 +1052,11 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 		end
 		-- A Refresh that fails keeps the delay (clicks do not grow the backoff; the next ask is that delay from now); only Retry-After can lengthen it.
 		local next_delay = if manual
-			then math.max(claude_delay_ms, polls.backoff(0, CLAUDE_BACKOFF_MAX_MS, headers))
-			else polls.backoff(claude_delay_ms, CLAUDE_BACKOFF_MAX_MS, headers)
-		if next_delay ~= claude_delay_ms then
-			claude_delay_ms = next_delay
-			tern.log.info(string.format("agent-quota: claude %s; next poll in %d s", msg, math.floor(claude_delay_ms / 1000)))
+			then math.max(rt.claude_delay_ms, polls.backoff(0, CLAUDE_BACKOFF_MAX_MS, headers))
+			else polls.backoff(rt.claude_delay_ms, CLAUDE_BACKOFF_MAX_MS, headers)
+		if next_delay ~= rt.claude_delay_ms then
+			rt.claude_delay_ms = next_delay
+			tern.log.info(string.format("agent-quota: claude %s; next poll in %d s", msg, math.floor(rt.claude_delay_ms / 1000)))
 		end
 		schedule_claude()
 		-- A different failure changes the Sources list's text too.
@@ -1066,7 +1066,7 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 			refresh_quota_blocks()
 		end
 	end
-	claude_in_flight = true
+	rt.claude_in_flight = true
 	local ok_fetch = pcall(tern.fetch, CLAUDE_USAGE_URL, {
 		headers = {
 			["Authorization"] = "Bearer " .. token,
@@ -1074,14 +1074,14 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 		},
 		timeout_ms = FETCH_TIMEOUT_MS,
 	}, function(res)
-		claude_in_flight = false
-		if unloaded or not detected.claude then
+		rt.claude_in_flight = false
+		if rt.unloaded or not detected.claude then
 			return
 		end
 		-- Asked with the WSL login, which was turned off meanwhile: the answer is dropped.
-		if from_wsl and wsl_root == nil then
+		if from_wsl and rt.wsl_root == nil then
 			-- Asked again at once (not past a rate-limit backoff), so the card does not wait for the next poll.
-			if claude_delay_ms <= CLAUDE_POLL_MS then
+			if rt.claude_delay_ms <= CLAUDE_POLL_MS then
 				poll_claude_again(false, manual)
 			else
 				schedule_claude()
@@ -1110,7 +1110,7 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 			return
 		end
 
-		claude_delay_ms = CLAUDE_POLL_MS
+		rt.claude_delay_ms = CLAUDE_POLL_MS
 
 		local body, body_err = decode_json_safe(res.body)
 		if type(body) ~= "table" then
@@ -1148,7 +1148,7 @@ local function fetch_claude_usage(token: string, from_wsl: boolean, manual: bool
 		refresh_ui()
 	end)
 	if not ok_fetch then
-		claude_in_flight = false
+		rt.claude_in_flight = false
 		-- The raised message may quote the header, so it is not logged.
 		transient("net", "request rejected by tern.fetch (invalid header)", nil)
 	end
@@ -1161,7 +1161,7 @@ end
 claude_expired = function(err_key: string, msg: string)
 	set_claude_error(err_key, msg)
 	kv_set(CLAUDE_KV_KEY, nil)
-	claude_delay_ms = CLAUDE_POLL_MS
+	rt.claude_delay_ms = CLAUDE_POLL_MS
 	local prev = latest.claude
 	local refused = string.sub(err_key, 1, 5) == "auth_"
 	if prev and prev.ok then
@@ -1177,7 +1177,7 @@ end
 -- Token from ~/.claude/.credentials.json first, then the macOS login Keychain
 -- (Claude Code's storage on macOS; `security ... -w` prints the JSON to the pipe, never logged).
 local function poll_claude(local_only: boolean?, manual: boolean?)
-	if unloaded or claude_in_flight or not detected.claude then
+	if rt.unloaded or rt.claude_in_flight or not detected.claude then
 		return
 	end
 	-- Before any credential is read: a source taken out of `enable` stops here; detection then drops it.
@@ -1253,11 +1253,11 @@ local function poll_claude(local_only: boolean?, manual: boolean?)
 		schedule_claude()
 		refresh_ui()
 	end
-	claude_in_flight = true
+	rt.claude_in_flight = true
 	local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w" }
 	local ok, err = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
-		claude_in_flight = false
-		if unloaded or not detected.claude then
+		rt.claude_in_flight = false
+		if rt.unloaded or not detected.claude then
 			return
 		end
 		if res.timed_out then
@@ -1285,7 +1285,7 @@ local function poll_claude(local_only: boolean?, manual: boolean?)
 		end
 	end)
 	if not ok then
-		claude_in_flight = false
+		rt.claude_in_flight = false
 		keychain_failed("keychain_run", "keychain: security did not start (" .. links.err_line(err) .. ")")
 	end
 end
@@ -1294,14 +1294,14 @@ poll_claude_again = poll_claude
 -- === Antigravity (agy) ===
 
 local function set_agy_error(err_key: string, msg: string)
-	last_agy_msg = msg
-	local prev = last_agy_err
-	last_agy_err = err_key
+	rt.last_agy_msg = msg
+	local prev = rt.last_agy_err
+	rt.last_agy_err = err_key
 	warn_once(prev, err_key, "agy", msg)
 end
 
 local function clear_agy_error()
-	last_agy_err = nil
+	rt.last_agy_err = nil
 end
 
 local function parse_agy(stdout: string, observed_ms: number): AgySample?
@@ -1434,7 +1434,7 @@ end
 local wslcli = {}
 
 function wslcli.home(): string?
-	local root, distro = wsl_root, wsl_distro
+	local root, distro = rt.wsl_root, rt.wsl_distro
 	if root == nil or distro == nil then
 		return nil
 	end
@@ -1528,7 +1528,7 @@ end
 -- CLI folders of the WSL home and the newest nvm `bin` (a Node CLI needs `node`), then the system folders.
 function wslcli.argv(linux_bin: string, args: { string }, id: string): { string }?
 	local sysroot = env_nonempty("SystemRoot")
-	local distro = wsl_distro
+	local distro = rt.wsl_distro
 	local home = wslcli.home()
 	local dir = string.match(linux_bin, "^(.*)/[^/]+$")
 	if distro == nil or sysroot == nil or home == nil or dir == nil then
@@ -1671,28 +1671,28 @@ function wslcli.agy(): ({ string }?, boolean)
 end
 
 local function poll_agy()
-	if unloaded or agy_in_flight or not detected.agy then
+	if rt.unloaded or rt.agy_in_flight or not detected.agy then
 		return
 	end
 	-- Checked on every run, so agy stops at once when it leaves `enable` (or enters `disable`).
 	if not gate.enabled("agy") then
 		return
 	end
-	agy_in_flight = true
+	rt.agy_in_flight = true
 
 	local argv, from_wsl = wslcli.agy()
 	if not argv then
-		agy_in_flight = false
+		rt.agy_in_flight = false
 		return
 	end
 
 	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS, cwd = if from_wsl then home_dir() else nil }, function(res)
-		agy_in_flight = false
-		if unloaded or not detected.agy then
+		rt.agy_in_flight = false
+		if rt.unloaded or not detected.agy then
 			return
 		end
 		-- WSL fallback turned off while this run was going: its answer is dropped.
-		if from_wsl and wsl_root == nil then
+		if from_wsl and rt.wsl_root == nil then
 			return
 		end
 		if res.timed_out or res.status ~= 0 then
@@ -1720,7 +1720,7 @@ local function poll_agy()
 	end)
 
 	if not ok then
-		agy_in_flight = false
+		rt.agy_in_flight = false
 		set_agy_error("spawn_err", "spawn failed: " .. links.err_line(err))
 		refresh_quota_blocks()
 	end
@@ -2502,7 +2502,7 @@ local function run_for_key(run: KeyRun, signature: string, what: string, argv: {
 	end
 	local ok = pcall(tern.process.run, argv, { timeout_ms = KEY_RUN_TIMEOUT_MS, cwd = home_dir() }, function(res)
 		done()
-		if unloaded then
+		if rt.unloaded then
 			return
 		end
 		-- Output holds secrets: only the outcome is ever logged.
@@ -2574,7 +2574,7 @@ local poll_credit: (id: string) -> ()
 
 -- The saved numbers follow the sample: good ones are kept for a reload, and none (a rejected key) clears them.
 local function schedule_credit(id: string, st: CreditState)
-	if unloaded or credit_state[id] ~= st then
+	if rt.unloaded or credit_state[id] ~= st then
 		return
 	end
 	cancel_timer(st.timer)
@@ -2602,7 +2602,7 @@ end
 poll_credit = function(id: string)
 	local p = credit_by_id[id]
 	local st = credit_state[id]
-	if unloaded or not p or not st or st.in_flight or st.key == "" then
+	if rt.unloaded or not p or not st or st.in_flight or st.key == "" then
 		return
 	end
 	-- Right before the key leaves: a provider that was disconnected (or left `enable`) is not asked.
@@ -2620,7 +2620,7 @@ poll_credit = function(id: string)
 		timeout_ms = FETCH_TIMEOUT_MS,
 	}, function(res: FetchResult)
 		st.in_flight = false
-		if unloaded or credit_state[id] ~= st then
+		if rt.unloaded or credit_state[id] ~= st then
 			return
 		end
 		local cb_now = now_epoch_ms()
@@ -4132,7 +4132,7 @@ local function set_sub_error(p: SubProvider, st: SubState, err_key: string, msg:
 end
 
 local function schedule_sub(id: string, st: SubState)
-	if unloaded or sub_state[id] ~= st then
+	if rt.unloaded or sub_state[id] ~= st then
 		return
 	end
 	cancel_timer(st.timer)
@@ -4211,7 +4211,7 @@ end
 poll_sub = function(id: string)
 	local p = sub_by_id[id]
 	local st = sub_state[id]
-	if unloaded or not p or not st or st.in_flight then
+	if rt.unloaded or not p or not st or st.in_flight then
 		return
 	end
 	-- Detection drops a source that left `enable`; until then it is not asked.
@@ -4226,7 +4226,7 @@ poll_sub = function(id: string)
 		end
 		answered = true
 		st.in_flight = false
-		if unloaded or sub_state[id] ~= st then
+		if rt.unloaded or sub_state[id] ~= st then
 			return
 		end
 		-- A symlinked login file still being resolved: nothing armed, nothing noted, so the detection pass that
@@ -4235,7 +4235,7 @@ poll_sub = function(id: string)
 			return
 		end
 		-- Asked with a WSL login (Claude's is dropped in fetch_claude_usage) that was turned off meanwhile.
-		if out.wsl and wsl_root == nil then
+		if out.wsl and rt.wsl_root == nil then
 			schedule_sub(id, st)
 			return
 		end
@@ -4534,7 +4534,7 @@ local function detect_credit_providers(): boolean
 end
 
 redetect_keys = function()
-	if unloaded then
+	if rt.unloaded then
 		return
 	end
 	local ok, changed = pcall(detect_credit_providers)
@@ -4549,7 +4549,7 @@ end
 
 local function shown_pct(used_pct: number): number
 	local used_r = round(used_pct)
-	if display_mode == "left" then
+	if rt.display_mode == "left" then
 		return 100 - used_r
 	end
 	return used_r
@@ -4557,7 +4557,7 @@ end
 
 local function format_pct_text(used_pct: number): string
 	local pct = shown_pct(used_pct)
-	if display_mode == "left" then
+	if rt.display_mode == "left" then
 		return string.format("%d%% left", pct)
 	end
 	return string.format("%d%% used", pct)
@@ -4649,7 +4649,7 @@ local function pace_pct(w: Window, now_ms: number): number?
 		return nil
 	end
 	local elapsed = clamp(100 - (w.resets_at_ms - now_ms) / w.len_ms * 100, 0, 100)
-	return round(if display_mode == "left" then 100 - elapsed else elapsed)
+	return round(if rt.display_mode == "left" then 100 - elapsed else elapsed)
 end
 
 -- A card row has no gauge field, so the row's tone carries the numbers and styles.css draws them:
@@ -4838,7 +4838,7 @@ local function tools_row(): WidgetCardRow
 	return {
 		id = "tools",
 		text = " ",
-		tone = "tools mode-" .. display_mode,
+		tone = "tools mode-" .. rt.display_mode,
 		actions = {
 			{ id = "used", label = "Used" },
 			{ id = "left", label = "Left" },
@@ -4933,7 +4933,7 @@ end
 
 local function series(id: string): { number }?
 	local h = history[id]
-	if not h or display_mode ~= "left" then
+	if not h or rt.display_mode ~= "left" then
 		return if h then h.values else nil
 	end
 	local out: { number } = {}
@@ -5234,7 +5234,7 @@ local function shown_sub(): string?
 		if id == "claude" then
 			-- A Keychain failure, no answer, a rate limit or a server error can leave no sample, but the bar says it
 			-- (render_agents, with sources.claude_problem's text), as for an expired login.
-			local k = last_claude_err or ""
+			local k = rt.last_claude_err or ""
 			local problem = c == nil and (string.sub(k, 1, 9) == "keychain_" or k == "net" or k == "http_429" or string.match(k, "^http_5%d%d$") ~= nil)
 			if detected.claude and ((c and c.ok) or ((c or problem) and subs_cfg.seen.claude)) then
 				return "claude"
@@ -5400,7 +5400,7 @@ local sources: {
 	-- (what to do) marks a failure that needs the user, shown also over earlier numbers; the others retry by
 	-- themselves. nil for no failure, an expired login (its sample says so) and failures without their own text.
 	claude_problem = function(): (string?, string?, string?)
-		local k = last_claude_err
+		local k = rt.last_claude_err
 		if k == "keychain_denied" then
 			return "Mac blocked the Claude login", "warn", "Click Allow when your Mac asks, then refresh."
 		elseif k == "keychain_timeout" then
@@ -5520,8 +5520,8 @@ do
 				return if c.expired then "Login expired" else "Unavailable", "warn"
 			elseif problem then
 				return problem, problem_tone
-			elseif last_claude_err then
-				return "Error: " .. tostring(last_claude_msg), "warn"
+			elseif rt.last_claude_err then
+				return "Error: " .. tostring(rt.last_claude_msg), "warn"
 			end
 			return if detected.claude then "Checking…" else "No Claude Code login found", if detected.claude then "muted" else "warn"
 		elseif id == "agy" then
@@ -5529,8 +5529,8 @@ do
 				return "agy not found", "warn"
 			elseif latest.agy then
 				return "Connected", "ok"
-			elseif last_agy_err then
-				return "Error: " .. tostring(last_agy_msg), "warn"
+			elseif rt.last_agy_err then
+				return "Error: " .. tostring(rt.last_agy_msg), "warn"
 			end
 			return "Checking…", "muted"
 		end
@@ -5691,20 +5691,20 @@ do
 		-- Windows only: one row, On or Off (default off without a `wsl` key in config.json). Not a source: no Disconnect, no
 		-- history.
 		if PLATFORM.wsl then
-			local on = wsl_root ~= nil
+			local on = rt.wsl_root ~= nil
 			table.insert(rows, { label = "WSL", text = " ", tone = "src-group" })
 			table.insert(rows, {
 				id = "src-wsl",
 				label = "WSL fallback",
-				text = if on then "On · " .. clip(wsl_distro or "") elseif wsl_note then clip(wsl_note) else "Off",
-				tone = if on then "src ok" elseif wsl_note then "src warn" else "src muted",
+				text = if on then "On · " .. clip(rt.wsl_distro or "") elseif rt.wsl_note then clip(rt.wsl_note) else "Off",
+				tone = if on then "src ok" elseif rt.wsl_note then "src warn" else "src muted",
 				actions = if on then { { id = "disable", label = "Turn off" } } elseif not pending_for(WSL_PENDING_ID) then { { id = "enable", label = "Turn on" } } else nil,
 			})
 			if pending_for(WSL_PENDING_ID) then
 				table.insert(rows, {
 					id = "src-wsl-ask",
-					label = if wsl_configured ~= nil
-						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " and runs agy and codex there with wsl.exe when Windows has none; this may start that distro.")
+					label = if rt.wsl_configured ~= nil
+						then clip("Reads the login files under \\\\wsl.localhost\\" .. (rt.wsl_cfg_distro or "") .. " and runs agy and codex there with wsl.exe when Windows has none; this may start that distro.")
 						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there. Once on, agy and codex run there with wsl.exe when Windows has none.",
 					text = " ",
 					tone = "src-ask",
@@ -5783,8 +5783,8 @@ local function render_agents(): WidgetView?
 		local noted = if claude_hint or claude_tone == "muted" then claude_problem else nil
 		claude_section = claude_rows(c, now_ms, noted, claude_tone)
 	elseif detected.claude then
-		local text = claude_problem or (if last_claude_err then "Couldn't fetch usage" else "Fetching usage…")
-		local tone = claude_tone or (if last_claude_err then "warn" else "muted")
+		local text = claude_problem or (if rt.last_claude_err then "Couldn't fetch usage" else "Fetching usage…")
+		local tone = claude_tone or (if rt.last_claude_err then "warn" else "muted")
 		claude_section = { { label = "Claude", text = text, tone = tone .. " logo-claude" } }
 	end
 	if #claude_section > 0 then
@@ -5924,7 +5924,7 @@ local function render_agents(): WidgetView?
 		else
 			-- Short texts here (the card, block and Sources list word them in full); a blip that retries by itself
 			-- (no network, a server error, a rate limit) stays muted, a Keychain failure warns.
-			local k = last_claude_err or ""
+			local k = rt.last_claude_err or ""
 			local keychain = string.sub(k, 1, 9) == "keychain_"
 			local short = if k == "net" then "Offline"
 				elseif k == "http_429" then "Rate limited"
@@ -6146,11 +6146,11 @@ on_samples = record_history
 -- === Actions ===
 
 local function toggle_display(mode: string?)
-	local next_mode = mode or (if display_mode == "left" then "used" else "left")
+	local next_mode = mode or (if rt.display_mode == "left" then "used" else "left")
 	if next_mode ~= "used" and next_mode ~= "left" then
 		return
 	end
-	display_mode = next_mode
+	rt.display_mode = next_mode
 	kv_set(DISPLAY_KV_KEY, next_mode)
 	refresh_ui()
 end
@@ -6163,8 +6163,8 @@ local detect_once: () -> ()
 -- when); a Keychain failure, an expired login, no answer or a server error is asked again now.
 local function refresh_now()
 	local now_ms = now_epoch_ms()
-	if now_ms - last_manual_ms >= MANUAL_REFRESH_MIN_MS then
-		last_manual_ms = now_ms
+	if now_ms - rt.last_manual_ms >= MANUAL_REFRESH_MIN_MS then
+		rt.last_manual_ms = now_ms
 		expire_key_runs()
 		-- Refresh asks Copilot again with the GitHub CLI's token even after a "no Copilot" answer.
 		kv_set(subs_cfg.gh_none_key, nil)
@@ -6175,7 +6175,7 @@ local function refresh_now()
 			link.at = 0
 		end
 		detect_once()
-		if not (last_claude_err == "http_429" and polls.wait("claude") > 0) then
+		if not (rt.last_claude_err == "http_429" and polls.wait("claude") > 0) then
 			poll_claude(false, true)
 		end
 		poll_agy()
@@ -6254,7 +6254,7 @@ sources.act = function(row: string, act: string): boolean
 		gate.pending = { id = id, until_ms = until_ms }
 		tern.timer(sources.PENDING_MS, function()
 			local cur = gate.pending
-			if not unloaded and cur and cur.id == id and cur.until_ms == until_ms then
+			if not rt.unloaded and cur and cur.id == id and cur.until_ms == until_ms then
 				gate.pending = nil
 				refresh_ui()
 			end
@@ -6265,11 +6265,11 @@ sources.act = function(row: string, act: string): boolean
 	-- Returns true when Claude's numbers came from WSL (and were dropped).
 	local function wsl_turn_off(): boolean
 		-- `wsl_off` only matters with a `wsl` key; the found home is forgotten either way.
-		if wsl_configured ~= nil then
+		if rt.wsl_configured ~= nil then
 			kv_set(WSL_OFF_KV, true)
 		end
 		kv_set(WSL_FOUND_KV, nil)
-		wsl_root, wsl_distro, wsl_note = nil, nil, nil
+		rt.wsl_root, rt.wsl_distro, rt.wsl_note = nil, nil, nil
 		tern.log.info("agent-quota: WSL fallback off")
 		-- A `codex app-server` still running inside WSL is stopped; its answer would be dropped anyway.
 		if codex_proc.child and codex_proc.wsl then
@@ -6281,7 +6281,7 @@ sources.act = function(row: string, act: string): boolean
 		local claude_wsl = c ~= nil and c.wsl == true
 		if claude_wsl then
 			latest.claude = nil
-			last_claude_err = nil
+			rt.last_claude_err = nil
 			kv_set(CLAUDE_KV_KEY, nil)
 			if history.claude then
 				history.claude = nil
@@ -6291,7 +6291,7 @@ sources.act = function(row: string, act: string): boolean
 		local ag = latest.agy
 		if ag ~= nil and ag.wsl == true then
 			latest.agy = nil
-			last_agy_err = nil
+			rt.last_agy_err = nil
 			polls.drop("agy")
 			if history.agy then
 				history.agy = nil
@@ -6324,15 +6324,15 @@ sources.act = function(row: string, act: string): boolean
 		local claude_wsl = wsl_turn_off()
 		detect_once()
 		-- Only Claude's numbers came from WSL: ask again now, unless it is backing off after a rate limit.
-		if claude_wsl and detected.claude and claude_delay_ms <= CLAUDE_POLL_MS then
+		if claude_wsl and detected.claude and rt.claude_delay_ms <= CLAUDE_POLL_MS then
 			poll_claude()
 		end
 	elseif row == "src-wsl" and act == "enable" then
 		-- Only on Windows with a config that parses; nothing is listed or touched yet.
-		if not PLATFORM.wsl or gate.broken or wsl_root ~= nil then
+		if not PLATFORM.wsl or gate.broken or rt.wsl_root ~= nil then
 			return true
 		end
-		wsl_note = nil
+		rt.wsl_note = nil
 		start_pending(WSL_PENDING_ID)
 	elseif row == "src-wsl-ask" and act == "cancel" then
 		gate.pending = nil
@@ -6357,16 +6357,16 @@ sources.act = function(row: string, act: string): boolean
 		-- A just-made Turn on is not overridden by an old Off.
 		kv_set(WSL_OFF_KV, nil)
 		wsl_apply(cur.wsl_root, cur.wsl_distro)
-		if wsl_configured == nil then
+		if rt.wsl_configured == nil then
 			local found, why = wsl_discover()
 			if found then
 				kv_set(WSL_FOUND_KV, { distro = found.distro, home = found.home })
 				wsl_apply(nil, nil)
 			else
-				wsl_note = why
+				rt.wsl_note = why
 			end
 		end
-		if wsl_root ~= nil then
+		if rt.wsl_root ~= nil then
 			tern.log.info("agent-quota: WSL fallback on")
 			-- Detection looks at the WSL paths again (only where the Windows file is missing) and starts what it finds.
 			detect_once()
@@ -6458,7 +6458,7 @@ local function window_node(w: Window, now_ms: number, key: string): Node
 			key = "meter",
 			value = clamp(shown_pct(used) / 100, 0, 1),
 			tone = level or "muted",
-			marks = if tick then { { at = tick / 100, title = if display_mode == "left" then "time left in this window" else "time elapsed in this window" } } else nil,
+			marks = if tick then { { at = tick / 100, title = if rt.display_mode == "left" then "time left in this window" else "time elapsed in this window" } } else nil,
 		}),
 	})
 end
@@ -6594,15 +6594,15 @@ local function render_quota_block(cx: BlockCx): BlockView
 			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
 		elseif c then
 			local title = if c.expired then "Login expired. Sign in again with Claude Code, then refresh." .. retry else "Couldn't fetch usage."
-			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, last_claude_msg))
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, rt.last_claude_msg))
 		elseif problem and problem_tone == "muted" then
 			-- A rate limit: the next ask comes by itself.
 			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", problem))
 		elseif problem then
 			local title = if hint then problem .. ". " .. hint else problem
-			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, last_claude_msg))
-		elseif last_claude_err then
-			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Couldn't fetch usage.", last_claude_msg))
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, rt.last_claude_msg))
+		elseif rt.last_claude_err then
+			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", "Couldn't fetch usage.", rt.last_claude_msg))
 		else
 			table.insert(subs, loading_card("claude", "provider-anthropic", "Claude", "Fetching usage…"))
 		end
@@ -6611,10 +6611,10 @@ local function render_quota_block(cx: BlockCx): BlockView
 	if detected.agy then
 		local a = latest.agy
 		if a then
-			local stale = if last_agy_err then "Last refresh failed; showing earlier numbers." else nil
+			local stale = if rt.last_agy_err then "Last refresh failed; showing earlier numbers." else nil
 			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms, if a.wsl then "WSL" else nil))
-		elseif last_agy_err then
-			table.insert(subs, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", last_agy_msg))
+		elseif rt.last_agy_err then
+			table.insert(subs, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", rt.last_agy_msg))
 		else
 			table.insert(subs, loading_card("agy", "provider-google-antigravity", "Antigravity", "Fetching usage…"))
 		end
@@ -6676,7 +6676,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 			ui.node("tabs", {
 				key = "mode",
 				variant = "segmented",
-				active = display_mode,
+				active = rt.display_mode,
 				items = { { id = "used", label = "Used" }, { id = "left", label = "Left" } },
 			}),
 			ui.button(nil, { key = "refresh", icon = "refresh", variant = "quiet", title = "Refresh (R)", aria = "Refresh", actions = { click = "refresh" } }),
@@ -6773,15 +6773,15 @@ end
 
 
 schedule_claude = function()
-	if unloaded or not detected.claude then
+	if rt.unloaded or not detected.claude then
 		return
 	end
-	cancel_timer(claude_timer)
-	claude_timer = nil
-	polls.note("claude", claude_delay_ms, nil)
-	claude_timer = tern.timer(claude_delay_ms, function()
-		claude_timer = nil
-		if unloaded then
+	cancel_timer(rt.claude_timer)
+	rt.claude_timer = nil
+	polls.note("claude", rt.claude_delay_ms, nil)
+	rt.claude_timer = tern.timer(rt.claude_delay_ms, function()
+		rt.claude_timer = nil
+		if rt.unloaded then
 			return
 		end
 		poll_claude()
@@ -6789,12 +6789,12 @@ schedule_claude = function()
 end
 
 local function schedule_agy()
-	if unloaded or not detected.agy then
+	if rt.unloaded or not detected.agy then
 		return
 	end
-	agy_timer = tern.timer(AGY_POLL_MS, function()
-		agy_timer = nil
-		if unloaded then
+	rt.agy_timer = tern.timer(AGY_POLL_MS, function()
+		rt.agy_timer = nil
+		if rt.unloaded then
 			return
 		end
 		poll_agy()
@@ -6914,20 +6914,20 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 end)
 
 tern.on("unload", function()
-	unloaded = true
+	rt.unloaded = true
 	quota_blocks = {}
-	cancel_timer(tick_timer)
-	tick_timer = nil
-	cancel_timer(claude_timer)
-	claude_timer = nil
+	cancel_timer(rt.tick_timer)
+	rt.tick_timer = nil
+	cancel_timer(rt.claude_timer)
+	rt.claude_timer = nil
 	for _, st in pairs(credit_state) do
 		cancel_timer(st.timer)
 		st.timer = nil
 	end
-	cancel_timer(agy_timer)
-	agy_timer = nil
-	cancel_timer(detect_timer)
-	detect_timer = nil
+	cancel_timer(rt.agy_timer)
+	rt.agy_timer = nil
+	cancel_timer(rt.detect_timer)
+	rt.detect_timer = nil
 	for _, st in pairs(sub_state) do
 		cancel_timer(st.timer)
 		st.timer = nil
@@ -6945,22 +6945,22 @@ local function set_detected(name: string, found: boolean)
 	if detected[name] == found then
 		-- Still found, but nothing armed and nothing on its way (an ask refused at the gate, or an error before its
 		-- timer was set): the chain starts again at its saved due time.
-		if found and name == "claude" and claude_timer == nil and not claude_in_flight then
+		if found and name == "claude" and rt.claude_timer == nil and not rt.claude_in_flight then
 			local wait = polls.wait(name)
 			if wait > 0 then
-				claude_timer = tern.timer(wait, function()
-					claude_timer = nil
-					if not unloaded then
+				rt.claude_timer = tern.timer(wait, function()
+					rt.claude_timer = nil
+					if not rt.unloaded then
 						poll_claude()
 					end
 				end)
 			else
 				poll_claude()
 			end
-		elseif found and name == "agy" and agy_timer == nil and not agy_in_flight then
-			agy_timer = tern.timer(math.max(polls.wait(name), 1000), function()
-				agy_timer = nil
-				if not unloaded then
+		elseif found and name == "agy" and rt.agy_timer == nil and not rt.agy_in_flight then
+			rt.agy_timer = tern.timer(math.max(polls.wait(name), 1000), function()
+				rt.agy_timer = nil
+				if not rt.unloaded then
 					poll_agy()
 					schedule_agy()
 				end
@@ -6974,12 +6974,12 @@ local function set_detected(name: string, found: boolean)
 		-- After a reload the saved numbers show and the source is asked when its next ask is due, not at once.
 		local wait, saved = polls.wait(name)
 		if name == "claude" then
-			claude_delay_ms = CLAUDE_POLL_MS
+			rt.claude_delay_ms = CLAUDE_POLL_MS
 			if wait > 0 then
-				cancel_timer(claude_timer)
-				claude_timer = tern.timer(wait, function()
-					claude_timer = nil
-					if not unloaded then
+				cancel_timer(rt.claude_timer)
+				rt.claude_timer = tern.timer(wait, function()
+					rt.claude_timer = nil
+					if not rt.unloaded then
 						poll_claude()
 					end
 				end)
@@ -6996,9 +6996,9 @@ local function set_detected(name: string, found: boolean)
 				latest.agy = saved :: any
 			end
 			if wait > 0 then
-				agy_timer = tern.timer(wait, function()
-					agy_timer = nil
-					if not unloaded then
+				rt.agy_timer = tern.timer(wait, function()
+					rt.agy_timer = nil
+					if not rt.unloaded then
 						poll_agy()
 						schedule_agy()
 					end
@@ -7011,14 +7011,14 @@ local function set_detected(name: string, found: boolean)
 	else
 		tern.log.info("agent-quota: " .. name .. " no longer detected")
 		if name == "claude" then
-			cancel_timer(claude_timer)
-			claude_timer = nil
-			last_claude_err = nil
+			cancel_timer(rt.claude_timer)
+			rt.claude_timer = nil
+			rt.last_claude_err = nil
 			latest.claude = nil
 		else
-			cancel_timer(agy_timer)
-			agy_timer = nil
-			last_agy_err = nil
+			cancel_timer(rt.agy_timer)
+			rt.agy_timer = nil
+			rt.last_agy_err = nil
 			latest.agy = nil
 		end
 	end
@@ -7036,7 +7036,7 @@ end
 -- credentials file and binary are both absent. While a symlinked config.json is still being resolved the pass does
 -- nothing (links.settle runs it again), so no source is dropped meanwhile.
 detect_once = function()
-	if unloaded then
+	if rt.unloaded then
 		return
 	end
 	local on, broken, off, pending = gate.scan(true)
@@ -7089,7 +7089,7 @@ detect_once = function()
 		-- No Keychain lookup, no polling, and no numbers kept; the login file is only stat'ed, for the Sources list.
 		set_detected("claude", false)
 		latest.claude = nil
-		last_claude_err = nil
+		rt.last_claude_err = nil
 		if not broken then
 			kv_set(CLAUDE_KV_KEY, nil)
 		end
@@ -7100,7 +7100,7 @@ detect_once = function()
 	else
 		local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE }
 		local ok = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
-			if not unloaded then
+			if not rt.unloaded then
 				set_detected("claude", res.status == 0 and gate.enabled("claude"))
 			end
 		end)
@@ -7126,7 +7126,7 @@ end
 -- shell and key files again, and restarts the asks that waited for a login file at their due time (set_detected,
 -- set_sub_present). A local-only Claude read that waited runs again too.
 links.settle = function()
-	if unloaded then
+	if rt.unloaded then
 		return
 	end
 	detect_once()
@@ -7140,20 +7140,20 @@ end
 
 -- One pass now, then every DETECT_MS; a single timer, however often Refresh runs a pass in between.
 local function run_detection()
-	if unloaded then
+	if rt.unloaded then
 		return
 	end
 	detect_once()
-	cancel_timer(detect_timer)
-	detect_timer = tern.timer(DETECT_MS, function()
-		detect_timer = nil
+	cancel_timer(rt.detect_timer)
+	rt.detect_timer = tern.timer(DETECT_MS, function()
+		rt.detect_timer = nil
 		run_detection()
 	end)
 end
 
 local function tick()
-	tick_timer = tern.timer(TICK_MS, function()
-		if unloaded then
+	rt.tick_timer = tern.timer(TICK_MS, function()
+		if rt.unloaded then
 			return
 		end
 		if any_detected() then
