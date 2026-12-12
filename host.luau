@@ -124,17 +124,40 @@ local function native_path(path: string): string
 	return (string.gsub(path, "/", PLATFORM.dir_sep))
 end
 
--- kv reads and writes never throw: a failed read is nil, a failed write is dropped.
-local function kv_get(key: string): any
-	local ok, v = pcall(tern.kv.get, key)
-	if ok then
+-- kv reads and writes never throw: a failed read is nil, a failed write is dropped. The keys the hover card reads on
+-- every draw (the bar picks, `connected` and `disconnected`) are read once and kept: a kv read is a host call that can
+-- take most of a millisecond, and a widget draw has 4 ms. kv_set drops the kept value, so the next read asks kv again.
+-- Another writer of kv.json is not seen by the draw (kept value). `fresh` reads kv again and replaces the kept value (a
+-- failed read keeps nothing); it is used where consent is decided or written (the detection pass, the Connect and
+-- Disconnect handlers, and gate.enabled before each poll sends) and where a pin is cleared (forget_source). Never on the draw.
+local kv_get: (key: string, fresh: boolean?) -> any
+local kv_set: (key: string, value: any) -> ()
+do
+	local KEPT_KEYS: { [string]: boolean } = { pin_sub = true, pin_api = true, connected = true, disconnected = true }
+	local kept: { [string]: { value: any } } = {}
+
+	kv_get = function(key: string, fresh: boolean?): any
+		if fresh then
+			kept[key] = nil
+		end
+		local hit = kept[key]
+		if hit then
+			return hit.value
+		end
+		local ok, v = pcall(tern.kv.get, key)
+		if not ok then
+			return nil
+		end
+		if KEPT_KEYS[key] then
+			kept[key] = { value = v }
+		end
 		return v
 	end
-	return nil
-end
 
-local function kv_set(key: string, value: any)
-	pcall(tern.kv.set, key, value)
+	kv_set = function(key: string, value: any)
+		kept[key] = nil
+		pcall(tern.kv.set, key, value)
+	end
 end
 
 -- Logs a source's failure once per error key: `prev` is the key recorded before this failure. The caller records the
@@ -158,8 +181,8 @@ end
 -- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
 -- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
 -- through `\\wsl.localhost\<distro>`. The distro and home are given in config.json, or found once after Turn on + Confirm
--- (see below, by trying the usual distro names); never otherwise. Nothing is run (no wsl.exe, no
--- binary inside WSL). Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
+-- (see below, by trying the usual distro names); never otherwise. The login files are only read (the plugin writes
+-- nothing there); the one thing run is `agy` and `codex` (see wslcli), through `wsl.exe`, when Windows has none. Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
 -- looked at when the Windows file is missing (Claude: or gives no usable token). Read only: no token is written
 -- back or refreshed. `wsl_root` stays nil until a valid key or a found home turns it on, so no code path below touches a WSL path before then.
 -- On Windows the Sources list has a "WSL fallback" row (On/Off), config or not. With a valid `wsl` key, that key wins:
@@ -235,9 +258,10 @@ local CONFIG_NAME = "config.json"
 type Gate = {
 	ids: { [string]: boolean },
 	paths: { string },
-	scan: () -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
-	clicks: () -> ({ [string]: any }, { [string]: any }),
+	scan: (fresh: boolean?) -> ({ [string]: boolean }, boolean, { [string]: boolean }, boolean),
+	clicks: (fresh: boolean?) -> ({ [string]: any }, { [string]: any }),
 	credit_ids: { [string]: boolean },
+	new_ids: { [string]: boolean },
 	hosts: { [string]: string },
 	keyname: { [string]: string },
 	enabled: (id: string) -> boolean,
@@ -250,8 +274,12 @@ type Gate = {
 	managing: boolean,
 }
 local gate: Gate = {
-	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
-	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, tern.plugin.dir .. "/" .. CONFIG_NAME },
+	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true,
+		ollama = true, synthetic = true, ["opencode-go"] = true },
+	-- On Windows the plugin's own file is named relative to the plugin directory: a linked plugin's `tern.plugin.dir` can be a
+	-- verbatim `\\?\UNC\...` path, where a `/` joined onto it is not a separator. Elsewhere the absolute path is kept
+	-- (a symlinked file is looked up by its absolute path).
+	paths = { tern.plugin.data .. "/" .. CONFIG_NAME, if PLATFORM.dir_sep ~= "/" then CONFIG_NAME else tern.plugin.dir .. "/" .. CONFIG_NAME },
 	scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
 		return {}, true, {}, false
 	end,
@@ -259,7 +287,18 @@ local gate: Gate = {
 		return {}, {}
 	end,
 	-- Built-in API credit providers (config providers are known by their `providers[].id`).
-	credit_ids = { opengateway = true, openrouter = true },
+	credit_ids = {
+		opengateway = true,
+		openrouter = true,
+		deepseek = true,
+		moonshot = true,
+		siliconflow = true,
+		ppio = true,
+		novita = true,
+		["vercel-ai-gateway"] = true,
+	},
+	-- The credit ids added in 0.10.0: a config entry with one of them may have sent its key to another host.
+	new_ids = { deepseek = true, moonshot = true, siliconflow = true, ppio = true, novita = true, ["vercel-ai-gateway"] = true },
 	hosts = {},
 	-- What was found for a source before it is connected: the variable name, "kv <key>" or "key_command".
 	keyname = {},
@@ -342,12 +381,14 @@ type AgySample = {
 	by_key: { [string]: AgyEntry },
 	raw: string,
 	observed_ms: number,
+	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
 
 -- What a balance parser extracts; at least `balance` or `used` is set.
 type CreditFields = {
-	balance: number?, -- remaining, USD
+	balance: number?, -- remaining, in `currency`
 	total: number?, -- purchased / limit the balance is part of
+	currency: string?, -- "USD" (default) or "CNY"; every amount of the sample is in it
 	used: number?,
 	status: string?, -- key status; anything but "active" is a warning
 	limit: number?, -- spending limit, shown as-is
@@ -362,6 +403,7 @@ type CreditSample = {
 	status: string?,
 	limit: number?,
 	note: string?,
+	currency: string?, -- nil (samples saved before 0.10.0 too) is USD
 	observed_ms: number,
 }
 
@@ -664,6 +706,10 @@ local function format_countdown(resets_at_ms: number?, now_ms: number): string?
 	local diff_ms = resets_at_ms - now_ms
 	if diff_ms <= 0 then
 		return "0m"
+	end
+	-- NaN, infinity or a time thousands of years away: no countdown (string.format("%d") would print garbage).
+	if not (diff_ms < 1e14) then
+		return nil
 	end
 	local total_min = math.floor(diff_ms / 60000)
 	if total_min >= 24 * 60 then
@@ -1379,6 +1425,135 @@ local function login_file(win_candidates: { string }, wsl_rel: string, id: strin
 	return win_candidates[1], false, false
 end
 
+-- A CLI that lives in the WSL home (agy, codex), run through `wsl.exe` when Windows has none. Only with the WSL
+-- fallback on, only for a source that is not off in config.json, and only when the Windows binary is missing (the
+-- caller checks that first). The binary is found by listing folders under `\\wsl.localhost` (a listing does not follow a symlink); nothing is run to find it;
+-- it is then started as `wsl.exe -d <distro> --cd ~ -e env PATH=<its dir>:<usual CLI dirs>:<system dirs> <binary> <args>`, with no
+-- shell, so a Node CLI finds the `node` that sits beside it or in the newest nvm folder.
+-- One table: the main chunk is near Luau's limit of 200 local variables.
+local wslcli = {}
+
+function wslcli.home(): string?
+	local root, distro = wsl_root, wsl_distro
+	if root == nil or distro == nil then
+		return nil
+	end
+	local prefix = "\\\\wsl.localhost\\" .. distro
+	local rest = string.sub(root, #prefix + 1)
+	local home = string.gsub(rest, "\\", "/")
+	if home == "" then
+		return nil
+	end
+	return home
+end
+
+-- The folders a CLI is looked for in, below the WSL home (also put on its PATH, so a Node CLI finds `node`).
+wslcli.rels = { "/.local/bin", "/.npm-global/bin", "/.bun/bin", "/.volta/bin", "/.cargo/bin", "/bin" }
+
+-- The `bin` folders of the nvm-installed Node versions in the WSL home (Linux paths), newest first.
+function wslcli.nvm_dirs(id: string): { string }
+	local out: { string } = {}
+	local home = wslcli.home()
+	local nvm_rel = "/.nvm/versions/node"
+	local vdir = wsl_path(nvm_rel, id)
+	if home == nil or vdir == nil then
+		return out
+	end
+	local ok_list, versions = pcall(tern.fs.list, vdir)
+	if ok_list and type(versions) == "table" then
+		-- Newest first by version number (`v20.19.0` after `v22.1.0`, not by string order); a name that is no version goes last.
+		local names: { string } = {}
+		for _, v in ipairs(versions) do
+			table.insert(names, tostring(v))
+		end
+		local function key(v: string): number
+			local a, b, c = string.match(v, "^v?(%d+)%.(%d+)%.(%d+)")
+			if a == nil then
+				return -1
+			end
+			return (tonumber(a) :: number) * 1e8 + (tonumber(b) :: number) * 1e4 + (tonumber(c) :: number)
+		end
+		table.sort(names, function(x: string, y: string): boolean
+			local kx, ky = key(x), key(y)
+			if kx ~= ky then
+				return kx > ky
+			end
+			return x < y
+		end)
+		for _, v in ipairs(names) do
+			table.insert(out, home .. nvm_rel .. "/" .. v .. "/bin")
+		end
+	end
+	return out
+end
+
+-- The Linux path of `name` in the WSL home, or nil.
+function wslcli.bin(name: string, id: string): string?
+	local home = wslcli.home()
+	if home == nil then
+		return nil
+	end
+	-- The folder is listed and the name looked for in it: a CLI there is often a symlink to an absolute Linux path
+	-- (`~/.local/bin/codex`), which a stat from Windows follows into a path that does not exist.
+	local function present(rel: string): boolean
+		local dir = wsl_path(rel, id)
+		if dir == nil then
+			return false
+		end
+		local ok_list, names = pcall(tern.fs.list, dir)
+		if ok_list and type(names) == "table" then
+			for _, n in ipairs(names) do
+				if n == name then
+					return true
+				end
+			end
+		end
+		return false
+	end
+	for _, rel in ipairs(wslcli.rels) do
+		if present(rel) then
+			return home .. rel .. "/" .. name
+		end
+	end
+	for _, dir in ipairs(wslcli.nvm_dirs(id)) do
+		local rel = string.sub(dir, #home + 1)
+		if present(rel) then
+			return dir .. "/" .. name
+		end
+	end
+	return nil
+end
+
+-- The command line that runs `linux_bin` with `args` inside the fallback distro. PATH: the CLI's own folder, the usual
+-- CLI folders of the WSL home and the newest nvm `bin` (a Node CLI needs `node`), then the system folders.
+function wslcli.argv(linux_bin: string, args: { string }, id: string): { string }?
+	local sysroot = env_nonempty("SystemRoot")
+	local distro = wsl_distro
+	local home = wslcli.home()
+	local dir = string.match(linux_bin, "^(.*)/[^/]+$")
+	if distro == nil or sysroot == nil or home == nil or dir == nil then
+		return nil
+	end
+	local path: { string } = { dir }
+	for _, rel in ipairs(wslcli.rels) do
+		table.insert(path, home .. rel)
+	end
+	local nvm = wslcli.nvm_dirs(id)
+	if nvm[1] then
+		table.insert(path, nvm[1])
+	end
+	table.insert(path, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	local argv = {
+		sysroot .. "\\System32\\wsl.exe", "-d", distro, "--cd", "~", "-e", "env",
+		"PATH=" .. table.concat(path, ":"),
+		linux_bin,
+	}
+	for _, a in ipairs(args) do
+		table.insert(argv, a)
+	end
+	return argv
+end
+
 -- Turn on without a valid `wsl` key (only after Confirm). The root `\\wsl.localhost` cannot be listed on Windows, so a
 -- short fixed list of the usual distro names is probed (`<name>\home`, which starts a stopped distro): the (distro,
 -- home) whose home has a known login file (stat only; nothing is read here). Exactly one is used; several or none are
@@ -1387,7 +1562,7 @@ local WSL_DISTRO_NAMES = {
 	"Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04", "Ubuntu-20.04", "Debian", "kali-linux",
 	"openSUSE-Tumbleweed", "openSUSE-Leap-15.6", "archlinux", "FedoraLinux-42",
 }
-local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.gemini/oauth_creds.json", WSL_GH_HOSTS_REL }
+local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.gemini/oauth_creds.json", WSL_GH_HOSTS_REL, "/.codex/auth.json", "/.local/bin/agy" }
 local function wsl_discover(): ({ distro: string, home: string }?, string?)
 	local hits: { { distro: string, home: string } } = {}
 	for _, d in ipairs(WSL_DISTRO_NAMES) do
@@ -1478,6 +1653,23 @@ local function find_bin(name: string): string?
 	return nil
 end
 
+-- What runs `agy`: the Windows binary, else (WSL fallback on) the one in the WSL home. Second value: it is the WSL one.
+function wslcli.agy(): ({ string }?, boolean)
+	local bin = find_bin("agy")
+	if bin then
+		local argv = { bin }
+		for _, arg in ipairs(AGY_ARGS) do
+			table.insert(argv, arg)
+		end
+		return argv, false
+	end
+	local linux_bin = wslcli.bin("agy", "agy")
+	if linux_bin then
+		return wslcli.argv(linux_bin, AGY_ARGS, "agy"), true
+	end
+	return nil, false
+end
+
 local function poll_agy()
 	if unloaded or agy_in_flight or not detected.agy then
 		return
@@ -1488,19 +1680,19 @@ local function poll_agy()
 	end
 	agy_in_flight = true
 
-	local bin = find_bin("agy")
-	if not bin then
+	local argv, from_wsl = wslcli.agy()
+	if not argv then
 		agy_in_flight = false
 		return
 	end
-	local argv = { bin }
-	for _, arg in ipairs(AGY_ARGS) do
-		table.insert(argv, arg)
-	end
 
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS }, function(res)
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS, cwd = if from_wsl then home_dir() else nil }, function(res)
 		agy_in_flight = false
 		if unloaded or not detected.agy then
+			return
+		end
+		-- WSL fallback turned off while this run was going: its answer is dropped.
+		if from_wsl and wsl_root == nil then
 			return
 		end
 		if res.timed_out or res.status ~= 0 then
@@ -1521,8 +1713,9 @@ local function poll_agy()
 		end
 
 		clear_agy_error()
+		parsed.wsl = if from_wsl then true else nil
 		latest.agy = parsed
-		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms })
+		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms, wsl = parsed.wsl })
 		refresh_ui()
 	end)
 
@@ -1537,9 +1730,10 @@ end
 
 local function num(v: any): number?
 	if type(v) == "number" then
-		return v
-	elseif type(v) == "string" then
-		return tonumber(v)
+		return if v == v and v ~= math.huge and v ~= -math.huge then v else nil
+	elseif type(v) == "string" and (string.match(v, "^%s*[+-]?%d+%.?%d*[eE][+-]?%d+%s*$") or string.match(v, "^%s*[+-]?%.%d+[eE][+-]?%d+%s*$") or string.match(v, "^%s*[+-]?%d+%.?%d*%s*$") or string.match(v, "^%s*[+-]?%.%d+%s*$")) then
+		local n = tonumber(v)
+		return if n and n == n and n ~= math.huge and n ~= -math.huge then n else nil
 	end
 	return nil
 end
@@ -1611,11 +1805,186 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		poll_ms = 300 * 1000,
 		widget = "openrouter",
 	},
+	-- The providers below have no widget of their own and no icon in this table: `sparkle`, or Tern's
+	-- `provider-<logo>` once icons/providers/<logo>.svg is here (set at load, below), as for a config provider.
+	-- Their parsers follow the providers' API docs (the shapes are in the comments; not checked against live
+	-- accounts). Numeric strings are accepted (`num`).
+	{
+		id = "deepseek",
+		name = "DeepSeek",
+		icon = "sparkle",
+		env = { "DEEPSEEK_API_KEY" },
+		-- { is_available, balance_infos = { { currency = "CNY" | "USD", total_balance = "1.00", … } } }
+		endpoints = {
+			{
+				url = "https://api.deepseek.com/user/balance",
+				parse = function(body: any): (CreditFields?, string?)
+					local infos: any = if type(body) == "table" then body.balance_infos else nil
+					local pick: any = nil
+					if type(infos) == "table" then
+						-- Valid entries only. The USD one when it holds money, else the first with money, else USD or the first.
+						local first, usd, funded, neg: any = nil, nil, nil, nil
+						for _, info: any in ipairs(infos) do
+							local v = if type(info) == "table" then num(info.total_balance) else nil
+							if v ~= nil and v < 0 then
+								neg = neg or info
+							elseif v ~= nil then
+								first = first or info
+								if string.upper(tostring(info.currency)) == "USD" then
+									usd = usd or info
+									if v > 0 then
+										funded = info
+										break
+									end
+								elseif v > 0 then
+									funded = funded or info
+								end
+							end
+						end
+						pick = funded or usd or first or neg
+					end
+					local balance = if pick then num(pick.total_balance) else nil
+					if balance == nil then
+						return nil, "response missing balance_infos[].total_balance"
+					end
+					return {
+						balance = balance,
+						currency = if string.upper(tostring(pick.currency)) == "CNY" then "CNY" else "USD",
+						status = if body.is_available == false then "unavailable" else nil,
+					},
+						nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "moonshot",
+		name = "Moonshot (Kimi API)",
+		icon = "sparkle",
+		env = { "MOONSHOT_API_KEY" },
+		-- { data = { available_balance, voucher_balance, cash_balance } }, CNY
+		endpoints = {
+			{
+				url = "https://api.moonshot.cn/v1/users/me/balance",
+				parse = function(body: any): (CreditFields?, string?)
+					local d: any = if type(body) == "table" then body.data else nil
+					local balance = if type(d) == "table" then num(d.available_balance) else nil
+					if balance == nil then
+						return nil, "response missing data.available_balance"
+					end
+					return { balance = balance, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "siliconflow",
+		name = "SiliconFlow",
+		icon = "sparkle",
+		env = { "SILICONFLOW_API_KEY" },
+		-- { data = { totalBalance = "…", … } }, CNY
+		endpoints = {
+			{
+				url = "https://api.siliconflow.cn/v1/user/info",
+				parse = function(body: any): (CreditFields?, string?)
+					local d: any = if type(body) == "table" then body.data else nil
+					local balance = if type(d) == "table" then num(d.totalBalance) else nil
+					if balance == nil then
+						return nil, "response missing data.totalBalance"
+					end
+					return { balance = balance, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "ppio",
+		name = "PPIO",
+		icon = "sparkle",
+		env = { "PPIO_API_KEY" },
+		-- { availableBalance = "…" } in 1/10000 CNY
+		endpoints = {
+			{
+				url = "https://api.ppio.com/openapi/v1/billing/balance/detail",
+				parse = function(body: any): (CreditFields?, string?)
+					local units = if type(body) == "table" then num(body.availableBalance) else nil
+					if units == nil then
+						return nil, "response missing availableBalance"
+					end
+					return { balance = units / 10000, currency = "CNY" }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "novita",
+		name = "Novita AI",
+		icon = "sparkle",
+		env = { "NOVITA_API_KEY" },
+		-- { availableBalance = "…" } in 1/10000 USD
+		endpoints = {
+			{
+				url = "https://api.novita.ai/openapi/v1/billing/balance/detail",
+				parse = function(body: any): (CreditFields?, string?)
+					local units = if type(body) == "table" then num(body.availableBalance) else nil
+					if units == nil then
+						return nil, "response missing availableBalance"
+					end
+					return { balance = units / 10000 }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
+	{
+		id = "vercel-ai-gateway",
+		name = "Vercel AI Gateway",
+		icon = "sparkle",
+		logo = "vercel",
+		env = { "AI_GATEWAY_API_KEY" },
+		-- { balance = "…", total_used = "…" }, USD
+		endpoints = {
+			{
+				url = "https://ai-gateway.vercel.sh/v1/credits",
+				parse = function(body: any): (CreditFields?, string?)
+					local balance = if type(body) == "table" then num(body.balance) else nil
+					if balance == nil then
+						return nil, "response missing balance"
+					end
+					return { balance = balance, used = num(body.total_used) }, nil
+				end,
+			},
+		},
+		header = "Authorization",
+		scheme = "Bearer",
+		poll_ms = 300 * 1000,
+	},
 }
 
 local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true, shell = true }
 for _, p in ipairs(BUILTIN_PROVIDERS) do
 	RESERVED_IDS[p.id] = true
+	-- The widget-less built-ins take Tern's `provider-<logo>` icon only with the logo file here, like a config provider.
+	if p.widget == nil and p.icon == "sparkle" then
+		local logo = p.logo or p.id
+		if path_exists("icons/providers/" .. logo .. ".svg") then
+			p.icon = "provider-" .. logo
+		end
+	end
 end
 
 -- Current registry (built-ins + config providers), rebuilt every detection pass.
@@ -1669,7 +2038,7 @@ local function json_path(root: any, path: string): any
 	return cur
 end
 
--- A config `providers` entry: { id, name?, logo?, env, url, balance? | total+used, header?, scheme? }.
+-- A config `providers` entry: { id, name?, logo?, env, url, balance? | total+used, header?, scheme?, currency? }.
 local function custom_provider(e: any): (CreditProvider?, string?)
 	if type(e) ~= "table" then
 		return nil, "providers entry is not an object"
@@ -1714,6 +2083,12 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 	if not bal_path and not (tot_path and used_path) then
 		return nil, id .. ": set balance, or total and used (JSON paths)"
 	end
+	-- "USD" (default) or "CNY"; anything else is shown as USD.
+	local cur_in: any = if type(e.currency) == "string" then string.upper(e.currency) else e.currency
+	local currency: string? = if cur_in == "CNY" then "CNY" else nil
+	if cur_in ~= nil and cur_in ~= "CNY" and cur_in ~= "USD" then
+		config_warn(id .. ": currency must be \"USD\" or \"CNY\"; using USD")
+	end
 	local function parse(body: any): (CreditFields?, string?)
 		local total = if tot_path then num(json_path(body, tot_path)) else nil
 		local used = if used_path then num(json_path(body, used_path)) else nil
@@ -1724,11 +2099,11 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		if balance == nil then
 			return nil, "balance not found at configured path"
 		end
-		return { balance = balance, total = total, used = used }, nil
+		return { balance = balance, total = total, used = used, currency = currency }, nil
 	end
 	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
 	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
-	local ok_logo, has_logo = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/providers/" .. logo .. ".svg")
+	local ok_logo, has_logo = pcall(tern.fs.exists, "icons/providers/" .. logo .. ".svg")
 	local known = ok_logo and has_logo == true
 	return {
 		id = id,
@@ -1769,7 +2144,7 @@ type Config = {
 -- are ignored (they neither turn anything on nor count as errors); the id stays reserved (RESERVED_IDS).
 -- Returns (on, broken, off in config, pending). Pending: a symlinked config.json is still being resolved
 -- (read_file_safe); until then every source is off, quietly (no warning), as if broken.
-gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
+gate.scan = function(fresh: boolean?): ({ [string]: boolean }, boolean, { [string]: boolean }, boolean)
 	-- One file as a JSON object, or nil (and whether its read is pending). A top level that is not an object (`[]`
 	-- decodes to an empty table too, so the text is checked) does not count.
 	local function read_object(path: string): (any?, boolean)
@@ -1846,7 +2221,11 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 							config_warn(path .. ": 'shell' in " .. field .. " is no longer a source; ignored")
 						elseif id and known(id) then
 							if field == "enable" then
-								on[id] = true
+								-- A config entry with a built-in's id does not consent to the built-in (its key would go
+								-- to another host than the entry's url); a Connect click on the built-in does.
+								if not (gate.new_ids[id] and hosts[id] ~= nil) then
+									on[id] = true
+								end
 							else
 								off[id] = true
 							end
@@ -1866,7 +2245,7 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 		config_warn("config.json has a problem: every source (subscriptions, API credit) is off until it is fixed")
 		return {}, true, {}, false
 	end
-	local connected, disconnected = gate.clicks()
+	local connected, disconnected = gate.clicks(fresh)
 	for id, consent in pairs(connected) do
 		-- A config provider's Connect holds its url's host; another host (or a provider no longer configured) needs a
 		-- new Connect.
@@ -1885,17 +2264,17 @@ gate.scan = function(): ({ [string]: boolean }, boolean, { [string]: boolean }, 
 end
 
 gate.enabled = function(id: string): boolean
-	local on = gate.scan()
+	local on = gate.scan(true)
 	return on[string.lower(id)] == true
 end
 
 -- kv `connected` and `disconnected`: { [id] = true | "<host>" } (a config provider's Connect holds its url's host),
 -- written only by the Confirm and Disconnect handlers.
-gate.clicks = function(): ({ [string]: any }, { [string]: any })
+gate.clicks = function(fresh: boolean?): ({ [string]: any }, { [string]: any })
 	local out: { { [string]: any } } = {}
 	for i, key in ipairs({ "connected", "disconnected" }) do
 		local set: { [string]: any } = {}
-		local raw = kv_get(key)
+		local raw = kv_get(key, fresh)
 		if type(raw) == "table" then
 			for id, flag in pairs(raw) do
 				if type(id) == "string" and string.match(id, "^[%w_%-]+$") and (flag == true or type(flag) == "string") then
@@ -1908,8 +2287,8 @@ gate.clicks = function(): ({ [string]: any }, { [string]: any })
 	return out[1], out[2]
 end
 
-local function load_config(): Config
-	local on, broken, _, pending = gate.scan()
+local function load_config(fresh: boolean?): Config
+	local on, broken, _, pending = gate.scan(fresh)
 	local cfg: Config = { key_command = {}, key_files = {}, extra_env = {}, providers = {}, on = on, broken = broken, provider_ids = {}, pending = pending }
 	if pending then
 		return cfg
@@ -1979,7 +2358,23 @@ local function load_config(): Config
 						table.insert(cfg.provider_ids, e.id)
 					end
 					local p, err = custom_provider(e)
-					if p and seen[string.lower(p.id)] then
+					local eid: string? = if type(e) == "table" and type(e.id) == "string" then e.id else nil
+					local cid = if eid then string.lower(eid) else nil
+					if not p and cid and gate.new_ids[cid] then
+						-- Renamed ids: the built-in now answers to this id. Nothing set for it in this file (enable,
+						-- extra_env, key_command) may send a key to the built-in's host instead of the entry's url.
+						config_warn(
+							"provider id '" .. tostring(eid) .. "' is now a built-in source (renamed ids): rename your entry, and remove or rename the same id in enable, extra_env and key_command too (they now refer to the built-in). "
+								.. "Until then they are ignored, so no key is sent to the built-in host; use Connect in Sources to turn the built-in on"
+						)
+						for _, tbl in ipairs({ cfg.key_command, cfg.extra_env }) do
+							for k in pairs(tbl) do
+								if string.lower(k) == cid then
+									tbl[k] = nil
+								end
+							end
+						end
+					elseif p and seen[string.lower(p.id)] then
 						config_warn("duplicate provider id '" .. p.id .. "'")
 					elseif p then
 						seen[string.lower(p.id)] = true
@@ -2278,6 +2673,7 @@ poll_credit = function(id: string)
 			status = fields.status,
 			limit = fields.limit,
 			note = fields.note,
+			currency = fields.currency,
 			observed_ms = cb_now,
 		}
 		schedule_credit(id, st)
@@ -2428,12 +2824,13 @@ type SubState = {
 	hidden: boolean, -- true until the vendor answers with a subscription
 	last_err: string?,
 	last_msg: string?,
+	wsl: boolean?, -- the last numbers shown came from the WSL home (kept when a later answer drops the sample)
 }
 
 -- The registry and its fetchers. Inside a block: a Luau function has at most 200 locals.
 local SUB_PROVIDERS: { SubProvider } = {}
 -- The running `codex app-server`, stopped on unload.
-local codex_proc: { child: any } = { child = nil }
+local codex_proc: { child: any, wsl: boolean? } = { child = nil, wsl = nil }
 local stop_child: (child: any) -> ()
 do
 local CODEX_TIMEOUT_MS = 20000
@@ -2618,6 +3015,25 @@ stop_child = function(child: any)
 	end)
 end
 
+-- What runs `codex app-server`: a CLI that is found, in Windows or (WSL fallback on) in the WSL home, preferring one
+-- with a login file (`auth.json`, only checked to exist) and Windows over WSL. A CLI without a login still counts: its
+-- own answer ("authentication required") then hides the section, as for an API-key login. Second value: it is the WSL one.
+function wslcli.codex(): ({ string }?, boolean)
+	local bin = find_bin("codex")
+	local dir = codex_home()
+	local win_login = bin ~= nil and dir ~= nil and path_exists(dir .. "/auth.json")
+	local linux_bin = wslcli.bin("codex", "codex")
+	local auth = wsl_path("/.codex/auth.json", "codex")
+	local wsl_login = linux_bin ~= nil and auth ~= nil and path_exists(auth)
+	if win_login or (bin ~= nil and not wsl_login) then
+		return { bin :: string, "app-server" }, false
+	end
+	if linux_bin ~= nil then
+		return wslcli.argv(linux_bin, { "app-server" }, "codex"), true
+	end
+	return nil, false
+end
+
 -- Codex answers only while its stdin stays open, so it is spawned, asked, and stopped once the answer (id 2)
 -- is in. The plugin never reads ~/.codex/auth.json; app-server uses the CLI's own login.
 local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
@@ -2625,8 +3041,8 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		done({ kind = "none" })
 		return
 	end
-	local bin = find_bin("codex")
-	if not bin then
+	local argv, from_wsl = wslcli.codex()
+	if not argv then
 		done({ kind = "none" })
 		return
 	end
@@ -2641,6 +3057,9 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		finished = true
 		cancel_timer(guard)
 		guard = nil
+		if from_wsl then
+			out.wsl = true
+		end
 		local c = child
 		if c and not exited then
 			stop_child(c)
@@ -2654,7 +3073,7 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 		end
 		done(out)
 	end
-	local ok, res = pcall(tern.process.spawn, { bin, "app-server" }, {
+	local ok, res = pcall(tern.process.spawn, argv, {
 		cwd = home_dir(),
 		-- Lines carry account details: they are parsed, never logged.
 		stdout = function(line: string)
@@ -2681,6 +3100,7 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 	end
 	child = res
 	codex_proc.child = res
+	codex_proc.wsl = from_wsl
 	guard = tern.timer(CODEX_TIMEOUT_MS, function()
 		guard = nil
 		finish({ kind = "error", err = "app-server did not answer in time", transient = true })
@@ -3405,16 +3825,187 @@ local function fetch_minimax(key: string?, done: (SubOutcome) -> ())
 	}, done, parse_minimax)
 end
 
+-- --- Ollama Cloud: ollama.com/api/balance with an Ollama API key ---
+
+-- Two shapes (CodexBar Plugins/ollama-api.ts; ai-usagebar src/ollama/types.rs and its captured fixtures):
+-- `{ included = { session = { remaining_percent, resets_at }, weekly = { … } }, purchased = { balance_usd } }`, where
+-- remaining_percent is what is LEFT (100 = nothing used) and resets_at is ISO, or the monthly dollar allowance
+-- `{ included = { allowance_usd, balance_usd, period = { from, until } } }`. Session/weekly win when both are sent.
+-- Purchased credits are a balance, not a window, and are not shown.
+local function parse_ollama(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	local inc: any = if type(body.included) == "table" then body.included else {}
+	local windows: { Window } = {}
+	for _, spec in ipairs({ { key = "session", mins = 300 }, { key = "weekly", mins = 10080 } }) do
+		local w = inc[spec.key]
+		local left = if type(w) == "table" then num(w.remaining_percent) else nil
+		if left then
+			table.insert(windows, pct_window(window_label_for_mins(spec.mins), 100 - left, time_ms(w.resets_at), spec.mins * 60000, true))
+		end
+	end
+	if #windows == 0 then
+		local allowance, balance = num(inc.allowance_usd), num(inc.balance_usd)
+		if allowance and allowance > 0 and balance then
+			local period: any = if type(inc.period) == "table" then inc.period else {}
+			local from, to = time_ms(period.from), time_ms(period["until"])
+			local len = if from and to and to > from then to - from else nil
+			table.insert(windows, pct_window("Monthly", (allowance - balance) / allowance * 100, to, len, true))
+		end
+	end
+	-- No `included` (a purchased-only account): no plan to show.
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows }
+end
+
+local function fetch_ollama(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	sub_fetch("ollama", "https://ollama.com/api/balance", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, done, parse_ollama)
+end
+
+-- --- Synthetic: api.synthetic.new/v2/quotas with a Synthetic API key ---
+
+-- Shapes from Synthetic's own client (synthetic-lab/octofriend source/utils/quota.ts) and CodexBar Plugins/synthetic.js,
+-- at the root or under `data`. Current plans: `planWeeklyLimit = { percentRemaining, nextRegenAt, nextRegenPercent }`,
+-- percentRemaining in percentage points LEFT (0-100, also below 1). Older plans: `rollingFiveHourLimit = { remaining,
+-- max, nextTickAt }` and `weeklyTokenLimit = { percentRemaining, maxCredits = "$36.00", remainingCredits, nextRegenAt }`
+-- (from the credits when both parse, else percentRemaining as points: unverified, CodexBar reads a value <= 1 there as
+-- a fraction). `search.hourly = { limit, requests, renewsAt }`. The quota regenerates in steps: the time shown is the
+-- next step (nextRegenAt, nextTickAt), not the end of a window, so these windows get no length (no pace mark).
+local function parse_synthetic(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	local data: any = if type(body.data) == "table" then body.data else {}
+	local function slot(k: string): any
+		local v = body[k]
+		if type(v) ~= "table" then
+			v = data[k]
+		end
+		return if type(v) == "table" then v else nil
+	end
+	local function money(v: any): number?
+		return num(if type(v) == "string" then (string.gsub(v, "[%$,]", "")) else v)
+	end
+	local windows: { Window } = {}
+	local plan = slot("planWeeklyLimit")
+	local plan_left = if plan then num(plan.percentRemaining) else nil
+	if plan and plan_left then
+		table.insert(windows, pct_window("7d", 100 - plan_left, time_ms(plan.nextRegenAt), nil, true))
+	else
+		local rolling = slot("rollingFiveHourLimit")
+		local max = if rolling then num(rolling.max) else nil
+		local rem = if rolling then num(rolling.remaining) else nil
+		if rolling and max and max > 0 and rem then
+			table.insert(windows, pct_window("5h", (max - rem) / max * 100, time_ms(rolling.nextTickAt), nil, true))
+		end
+		local weekly = slot("weeklyTokenLimit")
+		if weekly then
+			local max_c, rem_c = money(weekly.maxCredits), money(weekly.remainingCredits)
+			local left = num(weekly.percentRemaining)
+			local used = if max_c and max_c > 0 and rem_c then (max_c - rem_c) / max_c * 100 elseif left then 100 - left else nil
+			if used then
+				table.insert(windows, pct_window("7d", used, time_ms(weekly.nextRegenAt), nil, true))
+			end
+		end
+	end
+	local search = slot("search")
+	local hourly: any = if search and type(search.hourly) == "table" then search.hourly else nil
+	local limit = if hourly then num(hourly.limit) else nil
+	local requests = if hourly then num(hourly.requests) else nil
+	if hourly and limit and limit > 0 and requests then
+		local sw = pct_window("Search 1h", requests / limit * 100, time_ms(hourly.renewsAt), nil, false)
+		sw.side = true
+		table.insert(windows, sw)
+	end
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows }
+end
+
+local function fetch_synthetic(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	sub_fetch("synthetic", "https://api.synthetic.new/v2/quotas", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, done, parse_synthetic)
+end
+
+-- --- OpenCode Go: opencode.ai/zen/go/v1/usage with an OpenCode API key ---
+
+-- `{ usage = { rolling = { status = "ok" | "rate-limited", percent, resetsAt }, weekly = { … }, monthly = { … } } }`
+-- (ai-usagebar src/opencode_go/types.rs and vendor.rs; GCMP src/quota/parsers/opencodeUsage.ts). percent is what is
+-- USED (0-100); resetsAt is ISO. rolling is the 5-hour window, weekly resets Monday 00:00 UTC, monthly follows the
+-- subscription date (no fixed length). A "rate-limited" window marks the source as at its limit (unverified).
+local function parse_opencode_go(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	if body.error ~= nil then
+		return { kind = "error", err = "usage API answered with an error" }
+	end
+	if type(body.usage) ~= "table" then
+		return { kind = "none" }
+	end
+	local specs: { { key: string, label: string, len: number? } } = {
+		{ key = "rolling", label = "5h", len = 5 * 3600 * 1000 },
+		{ key = "weekly", label = "7d", len = 7 * 86400 * 1000 },
+		{ key = "monthly", label = "Monthly", len = nil },
+	}
+	local windows: { Window } = {}
+	local limited = false
+	for _, spec in ipairs(specs) do
+		local w = body.usage[spec.key]
+		local used = if type(w) == "table" then num(w.percent) else nil
+		if used then
+			table.insert(windows, pct_window(spec.label, used, time_ms(w.resetsAt), spec.len, true))
+			limited = limited or w.status == "rate-limited"
+		end
+	end
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows, blocked = limited }
+end
+
+local function fetch_opencode_go(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	-- A key without a Go plan is answered HTTP 403 (EntitlementError): no plan, like Kimi's, not an error.
+	sub_fetch("opencode-go", "https://opencode.ai/zen/go/v1/usage", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, function(out: SubOutcome)
+		if out.kind == "error" and out.err == "HTTP 403" then
+			-- soft: after earlier numbers a 403 (CDN, proxy, geo) counts as a failure and keeps them, as for Copilot.
+			done({ kind = "none", soft = true, err = out.err })
+		else
+			done(out)
+		end
+	end, parse_opencode_go)
+end
+
 SUB_PROVIDERS = ({
 	{
 		id = "codex",
 		name = "Codex",
 		logo = "openai-codex",
 		icon = "provider-openai-codex",
-		-- The CLI and its login file; the file is only checked, never read.
+		-- The CLI and its login file, in Windows or in the WSL home; the file is only checked, never read.
 		detect = function(): boolean
-			local dir = codex_home()
-			return find_bin("codex") ~= nil and dir ~= nil and path_exists(dir .. "/auth.json")
+			return wslcli.codex() ~= nil
 		end,
 		fetch = fetch_codex,
 		parse = parse_codex_reply,
@@ -3483,6 +4074,37 @@ SUB_PROVIDERS = ({
 		parse = parse_minimax,
 		login_hint = "Check the MiniMax API key, then refresh.",
 	},
+	{
+		id = "ollama",
+		name = "Ollama Cloud",
+		logo = "ollama",
+		icon = "provider-ollama",
+		env = { "OLLAMA_API_KEY" },
+		fetch = fetch_ollama,
+		parse = parse_ollama,
+		login_hint = "Check the Ollama API key, then refresh.",
+	},
+	{
+		id = "synthetic",
+		name = "Synthetic",
+		logo = "synthetic",
+		icon = "provider-synthetic",
+		env = { "SYNTHETIC_API_KEY" },
+		fetch = fetch_synthetic,
+		parse = parse_synthetic,
+		login_hint = "Check the Synthetic API key, then refresh.",
+	},
+	{
+		id = "opencode-go",
+		name = "OpenCode Go",
+		logo = "opencode",
+		icon = "provider-opencode",
+		-- Only this variable and the plugin's own key sources; OpenCode's auth.json is not read.
+		env = { "OPENCODE_GO_API_KEY" },
+		fetch = fetch_opencode_go,
+		parse = parse_opencode_go,
+		login_hint = "Check the OpenCode Go API key, then refresh.",
+	},
 } :: { SubProvider })
 end
 
@@ -3530,6 +4152,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		st.last_msg = nil
 		st.hidden = false
 		st.sample = { ok = true, windows = out.windows or {}, blocked = out.blocked, plan = out.plan, wsl = out.wsl, observed_ms = now_ms }
+		st.wsl = out.wsl
 		if not subs_cfg.seen[p.id] then
 			subs_cfg.seen[p.id] = true
 			kv_set(subs_cfg.seen_key, subs_cfg.seen)
@@ -3669,6 +4292,7 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 	local wait, saved = polls.wait(p.id)
 	if type(saved) == "table" and saved.ok == true and type(saved.windows) == "table" and type(saved.observed_ms) == "number" then
 		fresh.sample = saved :: any
+		fresh.wsl = (saved :: any).wsl
 		fresh.hidden = false
 	end
 	polls.resume(fresh, wait, poll_sub, p.id)
@@ -3696,7 +4320,7 @@ end
 -- Reads the config, shell files and key files once, then (un)detects every provider. While a symlinked one is still
 -- being resolved (read_file_safe), no key is set or unset: links.settle runs the pass again.
 local function detect_credit_providers(): boolean
-	local cfg = load_config()
+	local cfg = load_config(true)
 	if cfg.pending then
 		return false
 	end
@@ -3947,7 +4571,8 @@ end
 local WINDOW_MS: { [string]: number } = { ["5h"] = 5 * 3600 * 1000, ["7d"] = 7 * 86400 * 1000 }
 
 -- `blocking`: once exhausted it stops the whole source (Claude), unlike one spent pool among several (agy).
-type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number? }
+-- `side`: shown as a row but never the headline while another window exists (Synthetic's Search 1h).
+type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 
 local function claude_windows(c: ClaudeSample): { Window }
 	local out: { Window } = {}
@@ -3985,9 +4610,12 @@ local function binding_window(windows: { Window }): Window?
 	local blocked: Window? = nil
 	local open: Window? = nil
 	local spent: Window? = nil
+	local side: Window? = nil
 	for _, w in ipairs(windows) do
 		local pct = w.used_pct
-		if pct ~= nil then
+		if pct ~= nil and w.side then
+			side = side or w
+		elseif pct ~= nil then
 			if pct >= 99.9 then
 				if w.blocking then
 					if blocked == nil or (w.resets_at_ms or 0) > (blocked.resets_at_ms or 0) then
@@ -4001,7 +4629,7 @@ local function binding_window(windows: { Window }): Window?
 			end
 		end
 	end
-	return blocked or open or spent
+	return blocked or open or spent or side
 end
 
 -- e.g. "81% 7d 3d5h", as Tern's own usage widget reads.
@@ -4085,7 +4713,7 @@ local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, to
 end
 
 local function agy_rows(a: AgySample, now_ms: number): { WidgetCardRow }
-	return window_rows("Antigravity", agy_windows(a), now_ms)
+	return window_rows("Antigravity", agy_windows(a), now_ms, nil, if a.wsl then "WSL" else nil)
 end
 
 -- "Login expired" for a CLI login, "Key rejected" for an API key.
@@ -4110,12 +4738,14 @@ local function sub_rows(p: SubProvider, s: SubSample, now_ms: number): { WidgetC
 	return rows
 end
 
--- Dollars with the sign before "$"; amounts that round to zero print without one (never "$-0.00").
-local function format_usd(n: number): string
+-- An amount in a sample's currency: "$" for USD (also nil or unknown: samples saved before 0.10.0 have none), "¥"
+-- for CNY. The minus sign goes before the symbol; amounts that round to zero print without one (never "$-0.00").
+local function format_money(n: number, currency: string?): string
+	local sign = if currency == "CNY" then "¥" else "$"
 	if math.abs(n) < 0.005 then
-		return "$0.00"
+		return sign .. "0.00"
 	end
-	return (if n < 0 then "-$" else "$") .. string.format("%.2f", math.abs(n))
+	return (if n < 0 then "-" .. sign else sign) .. string.format("%.2f", math.abs(n))
 end
 
 -- A sample worth showing: ok with a balance or (balance-less) usage.
@@ -4129,16 +4759,16 @@ end
 
 local function credit_amount(s: CreditSample): string
 	if s.balance ~= nil then
-		return format_usd(s.balance) .. " left"
+		return format_money(s.balance, s.currency) .. " left"
 	end
-	return format_usd(s.used or 0) .. " used"
+	return format_money(s.used or 0, s.currency) .. " used"
 end
 
 -- The qualifiers after the amount: total, a key that is not active, spending limit, note.
 local function credit_details(s: CreditSample): { string }
 	local out: { string } = {}
 	if s.balance ~= nil and s.total ~= nil then
-		table.insert(out, "of " .. format_usd(s.total))
+		table.insert(out, "of " .. format_money(s.total, s.currency))
 	end
 	if s.status ~= nil and s.status ~= "active" then
 		table.insert(out, "key " .. s.status)
@@ -4158,7 +4788,7 @@ local function credit_figures(s: CreditSample): (string, { string })
 	local details = credit_details(s)
 	if s.balance ~= nil and s.total ~= nil then
 		table.remove(details, 1) -- the "of $Y" detail, folded into the amount
-		return format_usd(s.balance) .. " of " .. format_usd(s.total) .. " left", details
+		return format_money(s.balance, s.currency) .. " of " .. format_money(s.total, s.currency) .. " left", details
 	end
 	return credit_amount(s), details
 end
@@ -4498,6 +5128,18 @@ do
 	local kept: { [string]: { string } } = {}
 
 	order.get = function(group: string): { string }
+		local was = kept.api
+		if group == "api" and was then
+			-- The kept list is a permutation of the provider ids it was built from. Another set (a config provider
+			-- that arrived after the load warm-up) drops it, so it is rebuilt from the saved order.
+			local same = #was == #credit_providers
+			for _, p in ipairs(credit_providers) do
+				same = same and table.find(was, p.id) ~= nil
+			end
+			if not same then
+				kept.api = nil
+			end
+		end
 		local list = kept[group]
 		if not list then
 			list = order.merge(defaults(group), saved()[group])
@@ -4560,8 +5202,8 @@ end
 local PIN_SUB_KEY = "pin_sub"
 local PIN_API_KEY = "pin_api"
 
-local function read_pin(key: string): string?
-	local v = kv_get(key)
+local function read_pin(key: string, fresh: boolean?): string?
+	local v = kv_get(key, fresh)
 	return if type(v) == "string" then v else nil
 end
 
@@ -4714,16 +5356,20 @@ local sources: {
 	act: (row: string, act: string) -> boolean,
 	block: (connected: number) -> Node,
 	claude_problem: () -> (string?, string?, string?),
+	api_logo: (p: CreditProvider?) -> boolean,
 } = {
 	list = {
 		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the login saved in macOS (Keychain)) and sends its token to api.anthropic.com every 5 min." },
-		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints. The plugin sends nothing itself." },
-		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex." },
+		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
+		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login)." },
 		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Reads the Copilot editor login or `gh auth token` and sends it to api.github.com as VS Code Copilot Chat every 5 min." },
 		{ id = "gemini", name = "Gemini", logo = "gemini", does = "Reads ~/.gemini/oauth_creds.json and sends its token to cloudcode-pa.googleapis.com as Gemini CLI every 5 min." },
 		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
 		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
 		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
+		{ id = "ollama", name = "Ollama Cloud", logo = "ollama", does = "Sends your Ollama API key (environment, shell files, key_files, key_command or kv) to ollama.com every 5 min." },
+		{ id = "synthetic", name = "Synthetic", logo = "synthetic", does = "Sends your Synthetic API key (environment, shell files, key_files, key_command or kv) to api.synthetic.new every 5 min." },
+		{ id = "opencode-go", name = "OpenCode Go", logo = "opencode", does = "Sends your OpenCode Go API key (environment, shell files, key_files, key_command or kv) to opencode.ai every 5 min." },
 	},
 	PENDING_MS = 60 * 1000,
 	info = function(_id: string): SourceInfo?
@@ -4776,8 +5422,37 @@ local sources: {
 		end
 		return nil, nil, nil
 	end,
+	api_logo = function(_p: CreditProvider?): boolean
+		return false
+	end,
 }
 do
+	-- Whether window.luau draws API provider `p`'s logo in the bar (the files it looks for; relative to the plugin's
+	-- directory: a linked plugin's `tern.plugin.dir` may be a verbatim UNC path, see window.luau). Each file is asked
+	-- once per load, as window.luau does (README: reload after adding a logo): on a linked plugin under
+	-- \\wsl.localhost one tern.fs.exists takes milliseconds, and the widget draw that asks has 4 ms.
+	local logo_files: { [string]: boolean } = {}
+	local function logo_file(rel: string): boolean
+		local known = logo_files[rel]
+		if known == nil then
+			local ok_fs, there = pcall(tern.fs.exists, "icons/" .. rel)
+			if not ok_fs then
+				return false
+			end
+			known = there == true
+			logo_files[rel] = known
+		end
+		return known
+	end
+	sources.api_logo = function(p: CreditProvider?): boolean
+		if not p then
+			return false
+		end
+		local logo = p.logo or p.id
+		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
+		return (ruled and logo_file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and logo_file("openrouter.svg")) or (logo == "opengateway" and logo_file("opengateway-light.svg"))
+	end
+
 	-- The credit provider behind a lower-case source id (built-in or from config.json).
 	local function provider(id: string): CreditProvider?
 		for _, p in ipairs(credit_providers) do
@@ -4885,7 +5560,7 @@ do
 			end
 			return "Connected", "ok"
 		elseif st.last_err == "none" then
-			return "No subscription on this login", "warn"
+			return "Login required", "warn"
 		elseif smp and smp.expired then
 			return sub_expired_text(p), "warn"
 		elseif st.last_err then
@@ -5029,8 +5704,8 @@ do
 				table.insert(rows, {
 					id = "src-wsl-ask",
 					label = if wsl_configured ~= nil
-						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " when Windows has none; this may start that distro.")
-						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there.",
+						then clip("Reads the login files under \\\\wsl.localhost\\" .. (wsl_cfg_distro or "") .. " and runs agy and codex there with wsl.exe when Windows has none; this may start that distro.")
+						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there. Once on, agy and codex run there with wsl.exe when Windows has none.",
 					text = " ",
 					tone = "src-ask",
 					actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
@@ -5118,7 +5793,7 @@ local function render_agents(): WidgetView?
 
 	local a = latest.agy
 	if a then
-		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a), observed = a.observed_ms })
+		table.insert(sections, { id = "agy", name = "Antigravity", logo = "antigravity", rows = agy_rows(a, now_ms), windows = agy_windows(a), observed = a.observed_ms, tag = if a.wsl then "WSL" else nil })
 	end
 
 	for _, p in ipairs(SUB_PROVIDERS) do
@@ -5314,7 +5989,7 @@ local function render_agents(): WidgetView?
 			table.insert(parts, "stale")
 			dim = true
 		elseif credit_usable(s) then
-			local text = if s.balance ~= nil then format_usd(s.balance) else credit_amount(s)
+			local text = if s.balance ~= nil then format_money(s.balance, s.currency) else credit_amount(s)
 			dim = dim or polls.stale(s.observed_ms, now_ms)
 			table.insert(parts, text)
 			failed = failed or not credit_healthy(s)
@@ -5344,16 +6019,10 @@ local function render_agents(): WidgetView?
 		-- With the logo file here, an em space before the API figure holds the logo, and the title names the text
 		-- before it (`‹42%›`): the window's sheet sets that text, unseen, before the logo to place it. Only a fixed
 		-- set of texts has a rule (window.luau); others keep the logo after the figures.
-		local function file(rel: string): boolean
-			local ok_fs, found = pcall(tern.fs.exists, tern.plugin.dir .. "/icons/" .. rel)
-			return ok_fs and found == true
-		end
 		local n = tonumber(string.match(head, "^(%d+)%%$"))
 		local fixed = head == "" or (n ~= nil and n <= 100) or head == "…" or head == "stale" or head == "Unavailable" or head == "Login expired" or head == "Key rejected"
-		-- The API branch above added exactly one part, the last. The files are the ones window.luau draws.
-		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
-		local drawn = (ruled and file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and file("openrouter.svg")) or (logo == "opengateway" and file("opengateway-light.svg"))
-		if fixed and drawn then
+		-- The API branch above added exactly one part, the last.
+		if fixed and sources.api_logo(api) then
 			parts[#parts] = "\u{2003}\u{2002}" .. parts[#parts]
 			table.insert(named, "‹" .. head .. "› API:" .. logo)
 		else
@@ -5530,7 +6199,7 @@ end
 -- Disconnect), `ask:<id>` (Confirm, Cancel), `src-wsl` (Turn on, Turn off), `src-wsl-ask` (Confirm, Cancel). Returns true when it took the click.
 sources.act = function(row: string, act: string): boolean
 	local function save_clicks(id: string, connect: boolean)
-		local connected, disconnected = gate.clicks()
+		local connected, disconnected = gate.clicks(true)
 		-- A config provider's consent holds the host its key goes to (see gate.scan).
 		local custom = gate.hosts[id] ~= nil and not gate.credit_ids[id]
 		connected[id] = if not connect then nil elseif custom then gate.hosts[id] else true
@@ -5541,7 +6210,7 @@ sources.act = function(row: string, act: string): boolean
 	-- Disconnect: what the source left behind goes, and work still in flight is stopped or its answer dropped
 	-- (callbacks check that the source is still detected; detection then drops its state and timers).
 	local function forget_source(id: string)
-		if read_pin(PIN_SUB_KEY) == id then
+		if read_pin(PIN_SUB_KEY, true) == id then
 			kv_set(PIN_SUB_KEY, nil)
 		end
 		if subs_cfg.seen[id] then
@@ -5569,7 +6238,7 @@ sources.act = function(row: string, act: string): boolean
 		-- An API credit provider: its pick, saved balance and key_command result.
 		for _, cp in ipairs(credit_providers) do
 			if string.lower(cp.id) == id then
-				if read_pin(PIN_API_KEY) == cp.id then
+				if read_pin(PIN_API_KEY, true) == cp.id then
 					kv_set(PIN_API_KEY, nil)
 				end
 				polls.drop("credit:" .. cp.id)
@@ -5602,6 +6271,11 @@ sources.act = function(row: string, act: string): boolean
 		kv_set(WSL_FOUND_KV, nil)
 		wsl_root, wsl_distro, wsl_note = nil, nil, nil
 		tern.log.info("agent-quota: WSL fallback off")
+		-- A `codex app-server` still running inside WSL is stopped; its answer would be dropped anyway.
+		if codex_proc.child and codex_proc.wsl then
+			stop_child(codex_proc.child)
+			codex_proc.child = nil
+		end
 		local dropped_history = false
 		local c = latest.claude
 		local claude_wsl = c ~= nil and c.wsl == true
@@ -5614,9 +6288,19 @@ sources.act = function(row: string, act: string): boolean
 				dropped_history = true
 			end
 		end
+		local ag = latest.agy
+		if ag ~= nil and ag.wsl == true then
+			latest.agy = nil
+			last_agy_err = nil
+			polls.drop("agy")
+			if history.agy then
+				history.agy = nil
+				dropped_history = true
+			end
+		end
 		for _, p in ipairs(SUB_PROVIDERS) do
 			local st = sub_state[p.id]
-			if st and st.sample and st.sample.wsl then
+			if st and ((st.sample and st.sample.wsl) or st.wsl) then
 				polls.drop(p.id)
 				set_sub_present(p, false, nil)
 				if history[p.id] then
@@ -5665,7 +6349,7 @@ sources.act = function(row: string, act: string): boolean
 		end
 		gate.managing = true
 		-- The config may have changed since the row was drawn: read it again before deciding.
-		local cur = load_config()
+		local cur = load_config(true)
 		if cur.broken then
 			refresh_ui()
 			return true
@@ -5928,7 +6612,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 		local a = latest.agy
 		if a then
 			local stale = if last_agy_err then "Last refresh failed; showing earlier numbers." else nil
-			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms))
+			table.insert(subs, quota_card("agy", "provider-google-antigravity", "Antigravity", agy_windows(a), a.observed_ms, stale, now_ms, if a.wsl then "WSL" else nil))
 		elseif last_agy_err then
 			table.insert(subs, error_card("agy", "provider-google-antigravity", "Antigravity", "Couldn't read agy usage.", last_agy_msg))
 		else
@@ -6120,7 +6804,7 @@ end
 
 tern.chrome.widget("agents", {
 	name = "Agent quota",
-	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Gemini, Kimi Code, Z.ai, MiniMax and credit-balance providers",
+	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Gemini, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
 	icon = "gauge",
 	styles = { "bar", "ring", "graph", "text" },
 	render = function()
@@ -6150,15 +6834,22 @@ tern.chrome.widget("agy", {
 
 -- Each registry subscription has its own widget too, like Claude and agy.
 for _, p in ipairs(SUB_PROVIDERS) do
-	tern.chrome.widget(p.id, {
-		name = p.name .. " quota",
-		description = p.name .. " subscription usage",
-		icon = p.icon,
-		styles = { "bar", "ring", "graph", "text" },
-		render = function()
-			return render_sub(p)
-		end,
-	})
+	local function sub_widget(icon: string)
+		tern.chrome.widget(p.id, {
+			name = p.name .. " quota",
+			description = p.name .. " subscription usage",
+			icon = icon,
+			styles = { "bar", "ring", "graph", "text" },
+			render = function()
+				return render_sub(p)
+			end,
+		})
+	end
+	-- An unknown icon name (a Tern build without it) raises: retry once with the generic icon, never abort the load.
+	if not pcall(sub_widget, p.icon) then
+		warn_once(nil, "icon", p.id, "widget icon `" .. p.icon .. "` rejected, using sparkle")
+		sub_widget("sparkle")
+	end
 end
 
 -- Built-in providers with a `widget` id get their own widget (`credit` is OpenGateway's, kept for existing bars).
@@ -6185,7 +6876,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 		return if sources.act(ev.row, ev.act) then true else nil
 	end
 	if ev.act == "pin" then
-		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
+		local sub_id = string.match(ev.row, "^pin%-sub%-([%w%-]+)$")
 		local api_id = string.match(ev.row, "^api:(.+)$")
 		if sub_id then
 			set_pin(PIN_SUB_KEY, sub_id)
@@ -6197,7 +6888,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 		return nil
 	end
 	if ev.act == "up" or ev.act == "down" then
-		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
+		local sub_id = string.match(ev.row, "^pin%-sub%-([%w%-]+)$")
 		local api_id = string.match(ev.row, "^api:(.+)$")
 		local step = if ev.act == "up" then -1 else 1
 		if sub_id then
@@ -6300,7 +6991,8 @@ local function set_detected(name: string, found: boolean)
 				poll_claude()
 			end
 		else
-			if wait > 0 and type(saved) == "table" and type(saved.entries) == "table" then
+			-- Numbers that came from WSL are restored even when the next ask is already due: Turn off must find and drop them.
+			if type(saved) == "table" and type(saved.entries) == "table" and (wait > 0 or saved.wsl == true) then
 				latest.agy = saved :: any
 			end
 			if wait > 0 then
@@ -6347,7 +7039,7 @@ detect_once = function()
 	if unloaded then
 		return
 	end
-	local on, broken, off, pending = gate.scan()
+	local on, broken, off, pending = gate.scan(true)
 	if pending then
 		return
 	end
@@ -6357,7 +7049,6 @@ detect_once = function()
 		restore_claude()
 	end
 	gate.on, gate.broken, gate.off = on, broken, off
-	set_detected("agy", on.agy == true and find_bin("agy") ~= nil)
 	-- Guarded so a surprise in user config can never stop the detection timer.
 	local ok_credit, credit_res = pcall(detect_credit_providers)
 	if not ok_credit then
@@ -6365,6 +7056,8 @@ detect_once = function()
 	elseif credit_res then
 		refresh_ui()
 	end
+	-- After detect_credit_providers: that is where the WSL fallback (`wsl_root`) is applied, which `agy` may need.
+	set_detected("agy", on.agy == true and wslcli.agy() ~= nil)
 	local ok_subs, subs_res = pcall(detect_subs)
 	if not ok_subs then
 		tern.log.warn("agent-quota: subscription detection failed")
@@ -6419,7 +7112,7 @@ detect_once = function()
 	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
 	local found: { [string]: boolean } = {}
 	found.claude = claude_login or find_bin("claude") ~= nil
-	found.agy = find_bin("agy") ~= nil
+	found.agy = wslcli.agy() ~= nil
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
 			local ok_d, hit = pcall(p.detect)
@@ -6472,3 +7165,8 @@ end
 
 run_detection()
 tick()
+-- The hover card's first draw follows the load: the saved order, the bar picks and the picked provider's logo file
+-- are read here, under the load's 2 s budget, not in that draw (detection has read `connected` and `disconnected`).
+order.get("sub")
+shown_sub()
+sources.api_logo(shown_api())

@@ -2,6 +2,75 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.4] - 2026-12-12
+
+### Fixed
+
+- Documentation only, no code change. README: the Connect line names the variable only for credit providers (the six API-key subscriptions show fixed text); before connecting, `realpath` can run for a symlinked file; Codex runs in WSL when Windows has no Codex CLI, or only one without a login file while the WSL one has one; an unexpected answer from Ollama Cloud, Synthetic or OpenCode Go hides the section (Login required, 30-minute polling); which `providers[].id` values are allowed; the credit-provider table is marked as never checked with a live account and the 401 for an international key is called expected; "Adding a built-in provider" now mentions `gate.credit_ids` and the 200 top-level locals limit. CHANGELOG: the Windows home order (`USERPROFILE`, else `HOME`), the WSL mark is not on the bar, and the version compare links.
+
+## [0.11.3] - 2026-12-12
+
+### Fixed
+
+- Documentation only: the 0.11.1 entry below now says correctly when an outside change of the bar picks (`pin_sub`, `pin_api`) shows up (when the plugin rereads the pin on a Disconnect, or after a reload; a pick made in the plugin replaces it) and that the first draw after a pick, move or Connect/Disconnect makes 1-4 host calls. No code change.
+
+## [0.11.2] - 2026-12-12
+
+### Fixed
+
+- A saved API provider order that contains a provider from `config.json` is no longer cut short or reordered when `config.json` is a symlink or is read after the load (the bar showed the wrong provider and "Move down" did nothing); the order is rebuilt once those providers are known.
+
+## [0.11.1] - 2026-12-12
+
+### Fixed
+
+- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; an outside change of `pin_api` / `pin_sub` is not seen until the plugin reads that pin again (any Disconnect rereads `pin_sub`, an API provider's Disconnect rereads `pin_api`) or the plugin is reloaded, and a pick made in the plugin replaces the outside value instead of showing it; reload after adding a logo, as before. The draw makes none of those calls in the steady state (the first draw after a pick, move, Connect/Disconnect or a new provider makes 1-4 calls). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
+
+## [0.11.0] - 2026-12-12
+
+### Added
+
+- Three API-key subscriptions, found by their key variable and connected like Kimi Code, Z.ai and MiniMax (same key search order, `extra_env`, `key_command`, kv `<id>_api_key`; every 5 min, `Authorization: Bearer`; each has its own widget): **Ollama Cloud** (`ollama`, `OLLAMA_API_KEY`, `ollama.com/api/balance`): `5h` and `7d` from `included.session` / `included.weekly` `remaining_percent` (what is left), or one `Monthly` window from the dollar allowance (`allowance_usd`, `balance_usd`, `period.until`); **Synthetic** (`synthetic`, `SYNTHETIC_API_KEY`, `api.synthetic.new/v2/quotas`): `7d` from `planWeeklyLimit.percentRemaining` (percentage points left), or the older `rollingFiveHourLimit` / `weeklyTokenLimit` as `5h` / `7d`, plus `Search 1h` from `search.hourly`, with the next regeneration time as the reset time; **OpenCode Go** (`opencode-go`, `OPENCODE_GO_API_KEY`, `opencode.ai/zen/go/v1/usage`): `5h`, `7d` and `Monthly` from `usage.rolling`, `.weekly` and `.monthly` (`percent` used, `resetsAt`), *Limit reached* when a window says `rate-limited`. The response shapes come from other open-source clients (CodexBar, ai-usagebar, Synthetic's octofriend, GCMP) and have not been checked against live accounts. OpenCode's own `auth.json` login is not read. A key without a Go plan (HTTP 403) counts as no subscription, like Kimi's: the source hides and is asked every 30 min (after earlier numbers it counts as a failure and keeps them, as for Copilot); HTTP 401 stays *Key rejected*. `Search 1h` is not the headline while another window exists. An absurd reset time (not finite, or over ~3000 years away) shows no countdown. A widget icon the Tern build rejects falls back to `sparkle` with one warning.
+- Their ids can be used in `enable` / `disable`. A `providers` entry with one of these ids keeps working as a credit provider and turns the built-in subscription off, as for `kimi`. The card's *Show … in the bar* and move buttons match a subscription id with a `-` (`opencode-go`); they matched letters only.
+- Logos: `icons/providers/ollama.svg`, `synthetic.svg` and `opencode.svg` (local files, not in the repository); the widgets use Tern's `provider-ollama`, `provider-synthetic` and `provider-opencode` icons.
+
+### Not added
+
+- **ClinePass** and **Mistral**: no documented usage route.
+
+## [0.10.0] - 2026-12-12
+
+### Added
+
+- Six built-in API credit providers, each found by its key variable and connected like OpenGateway and OpenRouter (balance only, every 5 min, `Authorization: Bearer`): **DeepSeek** (`DEEPSEEK_API_KEY`, `api.deepseek.com/user/balance`), **Moonshot (Kimi API)** (`MOONSHOT_API_KEY`, `api.moonshot.cn/v1/users/me/balance`), **SiliconFlow** (`SILICONFLOW_API_KEY`, `api.siliconflow.cn/v1/user/info`), **PPIO** (`PPIO_API_KEY`, `api.ppio.com/openapi/v1/billing/balance/detail`), **Novita AI** (`NOVITA_API_KEY`, `api.novita.ai/openapi/v1/billing/balance/detail`) and **Vercel AI Gateway** (`AI_GATEWAY_API_KEY`, `ai-gateway.vercel.sh/v1/credits`). They show in the combined widget, its hover card and the block (no widget of their own). Their ids (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) are now reserved: a config provider with one of these ids is skipped with a warning (rename it, or drop it for the built-in one). Moonshot and SiliconFlow use the China endpoints (`api.moonshot.cn`, `api.siliconflow.cn`) and CNY; keys from the international platforms get 401, so use a config provider with another id and the `.ai` / `.com` url for those. The response shapes come from the providers' documentation and have not been checked against live accounts.
+- Amounts in yuan. Moonshot, SiliconFlow and PPIO report CNY and show `¥12.34`; DeepSeek shows its USD balance when it is above zero, else the first balance above zero, else USD (or the first valid entry); entries with a negative balance are skipped when any entry is zero or above; `USD`/`CNY` in the response match in any case. A config provider takes an optional `currency`, `"USD"` (default) or `"CNY"`; case does not matter; any other value is shown as USD with a one-time warning.
+- With `icons/providers/<id>.svg` present (`vercel.svg` for Vercel AI Gateway), a new provider's card row and the combined widget wear its logo, and its block card uses Tern's `provider-<id>` icon, as for a config provider.
+- Deliberately left out (see README, *Not supported yet*): xAI (needs a management key and a team id), DeepInfra, StepFun, Kilo, Tripo, ElevenLabs and Venice (unit or auth not verified), Anthropic and OpenAI (admin-key spend reports, not a balance), and anything that needs request signing or cookies.
+
+### Changed
+
+- Credit amounts are printed in the sample's currency (`$` or `¥`) everywhere they appear: card rows, block cards, the combined widget. Numbers saved for a reload by earlier versions carry no currency and stay USD.
+- Upgrade note: if your config has a `providers` entry whose id is now built in (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`), the entry is now skipped (it worked in 0.9.0), and its `enable`, `extra_env` and `key_command` for that id are ignored too, so its key is not sent to the built-in host as long as the entry and those settings are in the same config file. Rename your entry, and remove or rename the same id in `enable`, `extra_env` and `key_command` too: once the entry is renamed, what is left under the old id refers to the built-in source and would send the key you set there to the built-in host. Use Connect in Sources to turn the built-in on. `opengateway`, `openrouter` and the subscription ids are not affected.
+- Numeric strings in provider responses must be decimals (exponent notation such as `1e-5` is fine); `nan`, `inf`, `1e999` and hex are rejected.
+
+## [0.9.0] - 2026-12-12
+
+### Added
+
+- The WSL fallback also covers `agy` and Codex. When Windows has no `agy`, or no Codex CLI, and the fallback is on, the plugin finds the CLI under the WSL home (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/bin`, `~/.nvm/versions/node/*/bin`; the folders are listed, which also finds a CLI that is a symlink (a stat from Windows follows an absolute Linux link target and misses it), and nothing is run to find it) and runs it through `wsl.exe -d <distro> --cd ~ -e env PATH=… <cli> …`, without a shell. The PATH is the CLI's own folder, those folders, the newest nvm Node `bin` (by version number) and the system folders, so a Node CLI finds its `node`; `agy` runs from the home folder. Windows is checked first, as for the login files. For Codex a CLI is enough; one with a login file (`auth.json`) is preferred, and `CODEX_HOME` set inside WSL is not read.
+- The card is marked **WSL** (hover card and block card; the bar text has no mark). **Turn off** drops those numbers and their graph history, stops a `codex app-server` running inside WSL, and ignores the answer of an `agy` run already started (it cannot be stopped; at most 45 s). The saved numbers keep their WSL mark across a reload.
+- Codex is detected when its CLI is found, with or without a login file (Windows, WSL, macOS and Linux). A source that answers but has no subscription usage to show (no login, or an API-key login) reads *Login required* in the Sources list; it used to read *No subscription on this login*.
+- The Confirm line of the WSL fallback row says that `agy` and `codex` are run there. Turn on without a `wsl` setting also counts `~/.codex/auth.json` and `~/.local/bin/agy` when it looks for the WSL home.
+
+### Fixed
+
+- A plugin linked to a WSL path (`tern plugin link`) lost its logos on Windows, and its plugin-folder `config.json` was ignored: `tern.plugin.dir` is then a verbatim `\\?\UNC\…` path, where a joined `/` is not a separator. The logo files and `config.json` are now named relative to the plugin folder (on Windows; macOS and Linux keep the absolute path).
+- **Turn off** of the WSL fallback also drops the numbers and graph history of a source (Copilot, Codex) whose WSL numbers were replaced by an expired-login or no-subscription answer, and after a reload; before, that history stayed.
+
+### Changed
+
+- The plugin used to run nothing inside WSL; with the fallback on it now runs `agy` and `codex` there (this is why the minor version goes up). The user must connect those sources as before.
+
 ## [0.8.1] - 2026-12-11
 
 ### Fixed
@@ -93,7 +162,7 @@ Not released on its own: the provider-order work was numbered 0.7.0 on its branc
 
 ### Added
 
-- **Windows support.** The home directory is `HOME`, else `USERPROFILE`; `PATH` is split on `;` and programs are looked up as `name.exe`, `name.cmd` and `name.bat`; extra binary directories are `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%APPDATA%\npm`; the GitHub CLI's `hosts.yml` is read from `%APPDATA%\GitHub CLI\` (then `~/.config/gh/`); `key_files` accept `C:\...` paths and `~\`. Before this, nothing was detected on Windows.
+- **Windows support.** The home directory is `USERPROFILE`, else `HOME`; `PATH` is split on `;` and programs are looked up as `name.exe`, `name.cmd` and `name.bat`; extra binary directories are `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%APPDATA%\npm`; the GitHub CLI's `hosts.yml` is read from `%APPDATA%\GitHub CLI\` (then `~/.config/gh/`); `key_files` accept `C:\...` paths and `~\`. Before this, nothing was detected on Windows.
 - The README lists the per-OS differences (detection paths, `config.json` location on macOS, Linux and Windows).
 - With local logo files, the **Agent quota** widget shows the picked API provider's logo before its balance (`42% · [logo] $12.50`).
 
@@ -175,7 +244,22 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.4.0]: https://github.com/ohmy-july/tern-agent-quota/compare/7351a54...main
+[0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
+[0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b
+[0.11.2]: https://github.com/ohmy-july/tern-agent-quota/compare/a7bde32...b8b87cf
+[0.11.1]: https://github.com/ohmy-july/tern-agent-quota/compare/526822a...a7bde32
+[0.11.0]: https://github.com/ohmy-july/tern-agent-quota/compare/2c0bb20...526822a
+[0.10.0]: https://github.com/ohmy-july/tern-agent-quota/compare/ff76cd5...2c0bb20
+[0.9.0]: https://github.com/ohmy-july/tern-agent-quota/compare/a6ca852...ff76cd5
+[0.8.1]: https://github.com/ohmy-july/tern-agent-quota/compare/6230dd7...a6ca852
+[0.8.0]: https://github.com/ohmy-july/tern-agent-quota/compare/6314bcd...6230dd7
+[0.7.0]: https://github.com/ohmy-july/tern-agent-quota/compare/afe84d6...6314bcd
+[0.6.2]: https://github.com/ohmy-july/tern-agent-quota/compare/96aab12...afe84d6
+[0.6.1]: https://github.com/ohmy-july/tern-agent-quota/compare/8fb3937...96aab12
+[0.6.0]: https://github.com/ohmy-july/tern-agent-quota/compare/b3f46a9...8fb3937
+[0.5.0]: https://github.com/ohmy-july/tern-agent-quota/compare/2872a4c...b3f46a9
+[0.4.1]: https://github.com/ohmy-july/tern-agent-quota/compare/d04a3cb...2872a4c
+[0.4.0]: https://github.com/ohmy-july/tern-agent-quota/compare/7351a54...d04a3cb
 [0.3.0]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...7351a54
 [0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...169472f
 [0.1.0]: https://github.com/ohmy-july/tern-agent-quota/tree/1c027a3
