@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.4] - 2026-12-12
+
+### Fixed
+
+- Documentation only, no code change. README: the Connect line names the variable only for credit providers (the six API-key subscriptions show fixed text); before connecting, `realpath` can run for a symlinked file; Codex runs in WSL when Windows has no Codex CLI, or only one without a login file while the WSL one has one; an unexpected answer from Ollama Cloud, Synthetic or OpenCode Go hides the section (Login required, 30-minute polling); which `providers[].id` values are allowed; the credit-provider table is marked as never checked with a live account and the 401 for an international key is called expected; "Adding a built-in provider" now mentions `gate.credit_ids` and the 200 top-level locals limit. CHANGELOG: the Windows home order (`USERPROFILE`, else `HOME`), the WSL mark is not on the bar, and the version compare links.
+
 ## [0.11.3] - 2026-12-12
 
 ### Fixed
@@ -52,7 +58,7 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 ### Added
 
 - The WSL fallback also covers `agy` and Codex. When Windows has no `agy`, or no Codex CLI, and the fallback is on, the plugin finds the CLI under the WSL home (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/bin`, `~/.nvm/versions/node/*/bin`; the folders are listed, which also finds a CLI that is a symlink (a stat from Windows follows an absolute Linux link target and misses it), and nothing is run to find it) and runs it through `wsl.exe -d <distro> --cd ~ -e env PATH=… <cli> …`, without a shell. The PATH is the CLI's own folder, those folders, the newest nvm Node `bin` (by version number) and the system folders, so a Node CLI finds its `node`; `agy` runs from the home folder. Windows is checked first, as for the login files. For Codex a CLI is enough; one with a login file (`auth.json`) is preferred, and `CODEX_HOME` set inside WSL is not read.
-- The card is marked **WSL** (hover card, block card and bar). **Turn off** drops those numbers and their graph history, stops a `codex app-server` running inside WSL, and ignores the answer of an `agy` run already started (it cannot be stopped; at most 45 s). The saved numbers keep their WSL mark across a reload.
+- The card is marked **WSL** (hover card and block card; the bar text has no mark). **Turn off** drops those numbers and their graph history, stops a `codex app-server` running inside WSL, and ignores the answer of an `agy` run already started (it cannot be stopped; at most 45 s). The saved numbers keep their WSL mark across a reload.
 - Codex is detected when its CLI is found, with or without a login file (Windows, WSL, macOS and Linux). A source that answers but has no subscription usage to show (no login, or an API-key login) reads *Login required* in the Sources list; it used to read *No subscription on this login*.
 - The Confirm line of the WSL fallback row says that `agy` and `codex` are run there. Turn on without a `wsl` setting also counts `~/.codex/auth.json` and `~/.local/bin/agy` when it looks for the WSL home.
 
@@ -156,7 +162,7 @@ Not released on its own: the provider-order work was numbered 0.7.0 on its branc
 
 ### Added
 
-- **Windows support.** The home directory is `HOME`, else `USERPROFILE`; `PATH` is split on `;` and programs are looked up as `name.exe`, `name.cmd` and `name.bat`; extra binary directories are `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%APPDATA%\npm`; the GitHub CLI's `hosts.yml` is read from `%APPDATA%\GitHub CLI\` (then `~/.config/gh/`); `key_files` accept `C:\...` paths and `~\`. Before this, nothing was detected on Windows.
+- **Windows support.** The home directory is `USERPROFILE`, else `HOME`; `PATH` is split on `;` and programs are looked up as `name.exe`, `name.cmd` and `name.bat`; extra binary directories are `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links` and `%APPDATA%\npm`; the GitHub CLI's `hosts.yml` is read from `%APPDATA%\GitHub CLI\` (then `~/.config/gh/`); `key_files` accept `C:\...` paths and `~\`. Before this, nothing was detected on Windows.
 - The README lists the per-OS differences (detection paths, `config.json` location on macOS, Linux and Windows).
 - With local logo files, the **Agent quota** widget shows the picked API provider's logo before its balance (`42% · [logo] $12.50`).
 
@@ -238,7 +244,22 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.4.0]: https://github.com/ohmy-july/tern-agent-quota/compare/7351a54...main
+[0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...main
+[0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b
+[0.11.2]: https://github.com/ohmy-july/tern-agent-quota/compare/a7bde32...b8b87cf
+[0.11.1]: https://github.com/ohmy-july/tern-agent-quota/compare/526822a...a7bde32
+[0.11.0]: https://github.com/ohmy-july/tern-agent-quota/compare/2c0bb20...526822a
+[0.10.0]: https://github.com/ohmy-july/tern-agent-quota/compare/ff76cd5...2c0bb20
+[0.9.0]: https://github.com/ohmy-july/tern-agent-quota/compare/a6ca852...ff76cd5
+[0.8.1]: https://github.com/ohmy-july/tern-agent-quota/compare/6230dd7...a6ca852
+[0.8.0]: https://github.com/ohmy-july/tern-agent-quota/compare/6314bcd...6230dd7
+[0.7.0]: https://github.com/ohmy-july/tern-agent-quota/compare/afe84d6...6314bcd
+[0.6.2]: https://github.com/ohmy-july/tern-agent-quota/compare/96aab12...afe84d6
+[0.6.1]: https://github.com/ohmy-july/tern-agent-quota/compare/8fb3937...96aab12
+[0.6.0]: https://github.com/ohmy-july/tern-agent-quota/compare/b3f46a9...8fb3937
+[0.5.0]: https://github.com/ohmy-july/tern-agent-quota/compare/2872a4c...b3f46a9
+[0.4.1]: https://github.com/ohmy-july/tern-agent-quota/compare/d04a3cb...2872a4c
+[0.4.0]: https://github.com/ohmy-july/tern-agent-quota/compare/7351a54...d04a3cb
 [0.3.0]: https://github.com/ohmy-july/tern-agent-quota/compare/169472f...7351a54
 [0.2.0]: https://github.com/ohmy-july/tern-agent-quota/compare/1c027a3...169472f
 [0.1.0]: https://github.com/ohmy-july/tern-agent-quota/tree/1c027a3
