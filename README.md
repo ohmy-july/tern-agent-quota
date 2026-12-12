@@ -6,7 +6,7 @@
 
 Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 플러그인
 
-Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax, plus OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway and your own credit APIs
+Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax · Ollama Cloud · Synthetic · OpenCode Go, plus OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway and your own credit APIs
 
 ![Agent quota hover card above Tern's widget bar, dark theme](docs/screenshot.png)
 
@@ -66,9 +66,11 @@ API credit providers (OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, 
 | Kimi Code | PPIO |
 | Z.ai GLM Coding Plan | Novita AI |
 | MiniMax Coding/Token Plan | Vercel AI Gateway |
-| | any provider you add in `config.json` |
+| Ollama Cloud | any provider you add in `config.json` |
+| Synthetic | |
+| OpenCode Go | |
 
-Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only; DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI and Vercel AI Gateway follow their providers' documentation and have not been checked against live accounts. See also the [Disclaimer](#%EF%B8%8F-disclaimer).
+Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only; Ollama Cloud, Synthetic and OpenCode Go follow other open-source clients (unverified against live accounts, see [Reference](#-reference)); DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI and Vercel AI Gateway follow their providers' documentation and have not been checked against live accounts. See also the [Disclaimer](#%EF%B8%8F-disclaimer).
 
 ## 🔗 Connecting sources
 
@@ -106,6 +108,9 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`) |
 | Z.ai | `ZAI_API_KEY` or `Z_AI_API_KEY` is set | as Kimi (kv `zai_api_key`) |
 | MiniMax | `MINIMAX_CODE_API_KEY`, `MINIMAX_CODING_API_KEY` or `MINIMAX_API_KEY` is set | as Kimi (kv `minimax_api_key`) |
+| Ollama Cloud | `OLLAMA_API_KEY` is set | as Kimi (kv `ollama_api_key`) |
+| Synthetic | `SYNTHETIC_API_KEY` is set | as Kimi (kv `synthetic_api_key`) |
+| OpenCode Go | `OPENCODE_GO_API_KEY` is set | as Kimi (kv `opencode-go_api_key`); OpenCode's own `auth.json` is not read |
 | OpenGateway | `OPENGATEWAY_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `opengateway_api_key` |
 | OpenRouter | `OPENROUTER_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `openrouter_api_key`) |
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `SILICONFLOW_API_KEY`, `PPIO_API_KEY`, `NOVITA_API_KEY`, `AI_GATEWAY_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `<id>_api_key`, e.g. `deepseek_api_key`) |
@@ -143,6 +148,7 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 | Copilot | `oauth_token` from `~/.config/github-copilot/apps.json` / `hosts.json`; else `~/.config/gh/hosts.yml`, else what `gh auth token --hostname github.com` prints (gh may refresh a near-expiry token of its own) | `gh auth token` (only when hosts.yml has a user but no token); `realpath` for a login file Tern's bounded read refuses (usually a symlink) | `api.github.com/copilot_internal/user`, identifying as **VS Code Copilot Chat** |
 | Gemini | `~/.gemini/oauth_creds.json` (`access_token`) | `realpath` if Tern's bounded read refuses that file (usually a symlink) | `cloudcode-pa.googleapis.com` (`loadCodeAssist`, `retrieveUserQuota`), identifying as **Gemini CLI** |
 | Kimi / Z.ai / MiniMax | your API key ([key sources](#-where-keys-come-from-and-what-is-stored)) | its `key_command`, if you set one; `realpath` for a shell or key file Tern's bounded read refuses (usually a symlink) | `api.kimi.com`, `api.z.ai`, `api.minimax.io` |
+| Ollama Cloud / Synthetic / OpenCode Go | your API key, as Kimi | as Kimi | `ollama.com/api/balance`, `api.synthetic.new/v2/quotas`, `opencode.ai/zen/go/v1/usage`, every 5 min |
 | OpenGateway | your key | its `key_command`, if set; `realpath` as above | `apis.opengateway.ai/v1/credits`, every 2 min |
 | OpenRouter | your key | its `key_command`, if set; `realpath` as above | `openrouter.ai/api/v1/credits`, then `/api/v1/key`, every 5 min |
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | your key | its `key_command`, if set; `realpath` as above | `api.deepseek.com`, `api.moonshot.cn`, `api.siliconflow.cn`, `api.ppio.com`, `api.novita.ai`, `ai-gateway.vercel.sh` (see [Credit providers](#-reference)), every 5 min |
@@ -152,7 +158,7 @@ Tokens and keys go only in request headers to the hosts above. They are never lo
 
 ## 🔑 Where keys come from and what is stored
 
-**Where an API key is read from** (connected credit providers; Kimi / Z.ai / MiniMax differ, see below the table), first hit wins:
+**Where an API key is read from** (connected credit providers; the API-key subscriptions differ, see below the table), first hit wins:
 
 | Order | Source | Notes |
 | - | - | - |
@@ -162,7 +168,7 @@ Tokens and keys go only in request headers to the hosts above. They are never lo
 | 4 | plugin kv `<id>_api_key` (e.g. `openrouter_api_key`) | **plain text** in Tern's plugin data folder. The plugin only reads it; you set it. |
 | 5 | `key_files` in config.json | same line format, e.g. a `.env` file |
 
-Kimi Code, Z.ai and MiniMax use a different order: `key_command` first, then for each variable name in turn Tern's environment, the shell files and `key_files`, and the kv `<id>_api_key` last. An earlier name wins wherever it is set.
+Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic and OpenCode Go use a different order: `key_command` first, then for each variable name in turn Tern's environment, the shell files and `key_files`, and the kv `<id>_api_key` last. An earlier name wins wherever it is set.
 
 Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files, the Keychain or `gh` as listed above.
 
@@ -189,7 +195,7 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/agents` — *Agent quota* | Every connected source in one widget; the hover card lists them all (also config providers) and holds the Sources list. |
 | `agent-quota/claude` — *Claude quota* | Claude 5h/7d usage. |
 | `agent-quota/agy` — *Antigravity (agy) quota* | agy pools. |
-| `agent-quota/codex`, `/copilot`, `/gemini`, `/kimi`, `/zai`, `/minimax` — *… quota* | That subscription's windows. |
+| `agent-quota/codex`, `/copilot`, `/gemini`, `/kimi`, `/zai`, `/minimax`, `/ollama`, `/synthetic`, `/opencode-go` — *… quota* | That subscription's windows. |
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
@@ -254,10 +260,10 @@ The `graph` style keeps one point per poll, up to 120. The widget text names the
 }
 ```
 
-- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
+- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `ollama`, `synthetic`, `opencode-go`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
-- `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last for credit providers (for Kimi Code, Z.ai and MiniMax the stored key comes after them). Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
+- `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last for credit providers (for the API-key subscriptions, Kimi Code to OpenCode Go, the stored key comes after them). Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
 - `wsl` — Windows only: `{ "distro": "Ubuntu", "home": "/home/you" }`. When Windows has no login file for Claude, Gemini or the GitHub CLI (Copilot), the plugin also looks in that WSL home, read through `\\wsl.localhost\<distro>\…`: `.claude/.credentials.json`, `.gemini/oauth_creds.json` and `.config/gh/hosts.yml`. `agy` and Codex are found there too and run through `wsl.exe` (see below). A value that came from there is marked **WSL** on its card (`Claude · WSL`).
   - The Sources list has a **WSL fallback** row (*On · <distro>* / *Off*) with **Turn off** / **Turn on**, so you need not edit `config.json` each time. Off stops all reads of the WSL path at once and drops the numbers and graph history of the sources whose numbers came from WSL. **Turn on** asks to **Confirm**. With a valid `wsl` setting the row is on by default, that setting is the one used, and Off is saved as kv `wsl_off`. Without one, the row is off; after **Confirm** the plugin tries these distro names, in order, under `\\wsl.localhost` (Windows cannot list that root): `Ubuntu`, `Ubuntu-24.04`, `Ubuntu-22.04`, `Ubuntu-20.04`, `Debian`, `kali-linux`, `openSUSE-Tumbleweed`, `openSUSE-Leap-15.6`, `archlinux`, `FedoraLinux-42`. It lists `/home` of each (which starts a stopped distro) and uses the one home that has one of the login files above, or `~/.codex/auth.json`, or `agy` in `~/.local/bin` (only checked to exist; kv `wsl_found`, forgotten by **Turn off**). Several or none are not guessed: set `wsl` here then. That probing happens only after Turn on + Confirm, never in a detection pass and never while it is off. On macOS and Linux there is no row, and the setting is ignored (noted in Tern's log at info level, so a config shared between machines is fine).
   - The row sits below the source groups. It is not a source: no history is kept, and its state is per machine (kv). **Turn off** acts at once; **Turn on** asks to **Confirm**, as a Connect. With a valid `wsl` setting, **Confirm** says it reads the login files under `\\wsl.localhost\<distro>`, runs `agy` and `codex` there with `wsl.exe` when Windows has none, and may start that distro. Without one, it says it tries the usual distro names under `\\wsl.localhost`, may start a WSL distro, and checks whether login files exist there (they are not read yet); once on, `agy` and `codex` run there with `wsl.exe` when Windows has none. With several homes the row says *Several WSL homes found; set wsl in config.json*, with none *No WSL login found; set wsl in config.json if your distro has another name*, and stays off.
@@ -278,7 +284,7 @@ The `graph` style keeps one point per poll, up to 120. The widget text names the
 > [!WARNING]
 > Tern follows redirects (up to 10) and drops only an `Authorization` header when it does. A custom `header` such as `X-API-Key` is sent again to wherever the endpoint redirects, and the plugin cannot turn redirects off. Use a custom header only with an endpoint you trust not to redirect elsewhere.
 
-A provider whose `id` is one of the subscription ids (for example `kimi`) keeps working as a credit provider and takes that id's `extra_env`, `key_command` and stored key; that subscription is then off (logged once).
+A provider whose `id` is one of the subscription ids (for example `kimi`; also `ollama`, `synthetic` and `opencode-go`, new in 0.11.0) keeps working as a credit provider and takes that id's `extra_env`, `key_command` and stored key; that subscription is then off (logged once).
 
 Changes are picked up at the next detection pass (within 3 minutes) or on *Refresh*; invalid entries are skipped with a one-time warning in Tern's log.
 
@@ -294,6 +300,7 @@ Logos are optional and not included in this repository: they are other companies
 - **Without them**: Tern's own icons show (the bar, the OpenGateway widget, the block) and card rows simply have no logo. The gauge and refresh icons are part of the repository and inlined in `styles.css`.
 - **In widgets**: with its logo file, the `credit` widget wears OpenGateway's mark, and the combined **Agent quota** widget shows the picked API provider's logo before its balance (also in the **Edit widgets…** previews). The host leaves an em space there only when it has that logo file; a percentage outside 0–100 keeps the logo after the figures, and a window without the logo file shows the em space empty.
 - **Built-in providers without a widget** (DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway): `icons/providers/<id>.svg`, and `icons/providers/vercel.svg` for Vercel AI Gateway (lobehub names: `deepseek-color`, `moonshot`, `siliconcloud-color`, `ppio-color`, `novita-color`, `vercel`). With the file, the block card also uses Tern's `provider-<id>` icon, as for a custom provider.
+- **Ollama Cloud, Synthetic, OpenCode Go**: card-row logos from `icons/providers/ollama.svg`, `synthetic.svg` and `opencode.svg` (lobehub's `ollama` and `opencode` are single-colour, `currentColor`: give the file a fill and add a `-dark.svg` tint, as for `zai`; lobehub has no Synthetic mark). Their widgets and block cards always use Tern's `provider-ollama`, `provider-synthetic` and `provider-opencode` icons.
 - **Custom providers**: a custom provider gets the logo matching its `id`, or the one named by an optional `logo` field (e.g. `"logo": "deepseek"`); without a match it keeps the generic icon.
 - **Remote hosts**: logos come from the local plugin folder, so a window attached to a remote host shows Tern's icons for that host's plugin.
 
@@ -328,10 +335,19 @@ Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT
 | Kimi Code | the API key | `GET https://api.kimi.com/coding/v1/usages` |
 | Z.ai GLM Coding Plan | the API key | `GET https://api.z.ai/api/monitor/usage/quota/limit` |
 | MiniMax Coding/Token Plan | the API key | `GET https://api.minimax.io/v1/token_plan/remains` |
+| Ollama Cloud | the API key (`OLLAMA_API_KEY`, from ollama.com/settings/keys) | `GET https://ollama.com/api/balance` |
+| Synthetic | the API key (`SYNTHETIC_API_KEY`) | `GET https://api.synthetic.new/v2/quotas` |
+| OpenCode Go | the API key (`OPENCODE_GO_API_KEY`) | `GET https://opencode.ai/zen/go/v1/usage` |
 
 For the API-key sources the variable names are tried in the listed order across all key sources (a `MINIMAX_CODE_API_KEY` in `~/.zshrc` beats a `MINIMAX_API_KEY` in Tern's environment). Window labels come from the reported window length (`300` minutes → `5h`, `10080` → `7d`, `43200` → `30d`); Codex accounts with several rate-limit buckets prefix each window with the bucket's name. Codex shows the error tone when it reports that ordinary usage is not allowed.
 
-Not supported: **Cursor** (its login token lives in Cursor's live SQLite state database, and the reference implementations disagree on the usage endpoint), the **Kimi Code CLI** login (reusing it requires creating a device-id file in Kimi's directory; use a Kimi Code API key), and the China-region hosts of Kimi, Z.ai/BigModel and MiniMax. Methods were taken from [oh-my-pi `packages/ai/src/usage`](https://github.com/can1357/oh-my-pi/tree/main/packages/ai/src/usage), [CodexBar `docs/`](https://github.com/steipete/CodexBar/tree/main/docs) and [Quotio](https://github.com/nguyenphutrong/quotio) (`apps/cli/src/providers/catalog`).
+The three added in 0.11.0 follow other open-source clients, not vendor documentation, and are **unverified** against live accounts (an answer of another shape shows nothing, or *Unavailable*):
+
+- **Ollama Cloud** ([CodexBar `ollama-api.ts`](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Resources/Plugins/ollama-api.ts), [ai-usagebar `src/ollama`](https://github.com/akitaonrails/ai-usagebar/tree/main/src/ollama) and its captured answers): `included.session` and `included.weekly` give `remaining_percent` (what is left) and `resets_at`, shown as `5h` and `7d`; an account on the dollar allowance gets one `Monthly` window instead, `(allowance_usd − balance_usd) / allowance_usd`, resetting at `included.period.until`. Purchased credits (`purchased.balance_usd`) are not shown.
+- **Synthetic** ([Synthetic's own octofriend `quota.ts`](https://github.com/synthetic-lab/octofriend/blob/main/octofriend/source/utils/quota.ts), [CodexBar `synthetic.js`](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Resources/Plugins/synthetic.js)), at the top level or under `data`: `planWeeklyLimit.percentRemaining` (percentage points left, also below 1) as `7d`; without it the older `rollingFiveHourLimit` (`remaining` of `max`) as `5h` and `weeklyTokenLimit` (`remainingCredits` of `maxCredits`, else `percentRemaining` as points: unverified) as `7d`; and `search.hourly` (`requests` of `limit`) as `Search 1h`, which does not count as the plan's limit (it stays a row, but is never the bar, headline or graph value while another window exists). The weekly quota regenerates in steps, so the time shown is the next step (`nextRegenAt`, `nextTickAt`; `renewsAt` for search), not a full reset, and these windows get no pace mark.
+- **OpenCode Go** ([ai-usagebar `src/opencode_go`](https://github.com/akitaonrails/ai-usagebar/tree/main/src/opencode_go), [GCMP `opencodeUsage.ts`](https://github.com/VicBilibily/GCMP/blob/main/src/quota/parsers/opencodeUsage.ts)): `usage.rolling`, `usage.weekly` and `usage.monthly`, each `{ status, percent, resetsAt }`, with `percent` the share used, shown as `5h`, `7d` and `Monthly`. A window with status `rate-limited` shows *Limit reached* (unverified). A key without a Go plan is answered HTTP 403: that counts as no subscription (the source hides; after earlier numbers it counts as a failure and keeps them), while 401 still reads *Key rejected*. Only `OPENCODE_GO_API_KEY` and the plugin's usual key sources are used: OpenCode's own `auth.json` / `opencode.db` login is not read.
+
+Not supported: **Cursor** (its login token lives in Cursor's live SQLite state database, and the reference implementations disagree on the usage endpoint), the **Kimi Code CLI** login (reusing it requires creating a device-id file in Kimi's directory; use a Kimi Code API key), the China-region hosts of Kimi, Z.ai/BigModel and MiniMax, and **ClinePass** and **Mistral** (no documented usage route). Methods were taken from [oh-my-pi `packages/ai/src/usage`](https://github.com/can1357/oh-my-pi/tree/main/packages/ai/src/usage), [CodexBar `docs/`](https://github.com/steipete/CodexBar/tree/main/docs) and [Quotio](https://github.com/nguyenphutrong/quotio) (`apps/cli/src/providers/catalog`).
 
 </details>
 

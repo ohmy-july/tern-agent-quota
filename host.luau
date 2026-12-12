@@ -251,7 +251,8 @@ type Gate = {
 	managing: boolean,
 }
 local gate: Gate = {
-	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true },
+	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true,
+		ollama = true, synthetic = true, ["opencode-go"] = true },
 	-- On Windows the plugin's own file is named relative to the plugin directory: a linked plugin's `tern.plugin.dir` can be a
 	-- verbatim `\\?\UNC\...` path, where a `/` joined onto it is not a separator. Elsewhere the absolute path is kept
 	-- (a symlinked file is looked up by its absolute path).
@@ -682,6 +683,10 @@ local function format_countdown(resets_at_ms: number?, now_ms: number): string?
 	local diff_ms = resets_at_ms - now_ms
 	if diff_ms <= 0 then
 		return "0m"
+	end
+	-- NaN, infinity or a time thousands of years away: no countdown (string.format("%d") would print garbage).
+	if not (diff_ms < 1e14) then
+		return nil
 	end
 	local total_min = math.floor(diff_ms / 60000)
 	if total_min >= 24 * 60 then
@@ -3797,6 +3802,178 @@ local function fetch_minimax(key: string?, done: (SubOutcome) -> ())
 	}, done, parse_minimax)
 end
 
+-- --- Ollama Cloud: ollama.com/api/balance with an Ollama API key ---
+
+-- Two shapes (CodexBar Plugins/ollama-api.ts; ai-usagebar src/ollama/types.rs and its captured fixtures):
+-- `{ included = { session = { remaining_percent, resets_at }, weekly = { … } }, purchased = { balance_usd } }`, where
+-- remaining_percent is what is LEFT (100 = nothing used) and resets_at is ISO, or the monthly dollar allowance
+-- `{ included = { allowance_usd, balance_usd, period = { from, until } } }`. Session/weekly win when both are sent.
+-- Purchased credits are a balance, not a window, and are not shown.
+local function parse_ollama(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	local inc: any = if type(body.included) == "table" then body.included else {}
+	local windows: { Window } = {}
+	for _, spec in ipairs({ { key = "session", mins = 300 }, { key = "weekly", mins = 10080 } }) do
+		local w = inc[spec.key]
+		local left = if type(w) == "table" then num(w.remaining_percent) else nil
+		if left then
+			table.insert(windows, pct_window(window_label_for_mins(spec.mins), 100 - left, time_ms(w.resets_at), spec.mins * 60000, true))
+		end
+	end
+	if #windows == 0 then
+		local allowance, balance = num(inc.allowance_usd), num(inc.balance_usd)
+		if allowance and allowance > 0 and balance then
+			local period: any = if type(inc.period) == "table" then inc.period else {}
+			local from, to = time_ms(period.from), time_ms(period["until"])
+			local len = if from and to and to > from then to - from else nil
+			table.insert(windows, pct_window("Monthly", (allowance - balance) / allowance * 100, to, len, true))
+		end
+	end
+	-- No `included` (a purchased-only account): no plan to show.
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows }
+end
+
+local function fetch_ollama(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	sub_fetch("ollama", "https://ollama.com/api/balance", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, done, parse_ollama)
+end
+
+-- --- Synthetic: api.synthetic.new/v2/quotas with a Synthetic API key ---
+
+-- Shapes from Synthetic's own client (synthetic-lab/octofriend source/utils/quota.ts) and CodexBar Plugins/synthetic.js,
+-- at the root or under `data`. Current plans: `planWeeklyLimit = { percentRemaining, nextRegenAt, nextRegenPercent }`,
+-- percentRemaining in percentage points LEFT (0-100, also below 1). Older plans: `rollingFiveHourLimit = { remaining,
+-- max, nextTickAt }` and `weeklyTokenLimit = { percentRemaining, maxCredits = "$36.00", remainingCredits, nextRegenAt }`
+-- (from the credits when both parse, else percentRemaining as points: unverified, CodexBar reads a value <= 1 there as
+-- a fraction). `search.hourly = { limit, requests, renewsAt }`. The quota regenerates in steps: the time shown is the
+-- next step (nextRegenAt, nextTickAt), not the end of a window, so these windows get no length (no pace mark).
+local function parse_synthetic(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	local data: any = if type(body.data) == "table" then body.data else {}
+	local function slot(k: string): any
+		local v = body[k]
+		if type(v) ~= "table" then
+			v = data[k]
+		end
+		return if type(v) == "table" then v else nil
+	end
+	local function money(v: any): number?
+		return num(if type(v) == "string" then (string.gsub(v, "[%$,]", "")) else v)
+	end
+	local windows: { Window } = {}
+	local plan = slot("planWeeklyLimit")
+	local plan_left = if plan then num(plan.percentRemaining) else nil
+	if plan and plan_left then
+		table.insert(windows, pct_window("7d", 100 - plan_left, time_ms(plan.nextRegenAt), nil, true))
+	else
+		local rolling = slot("rollingFiveHourLimit")
+		local max = if rolling then num(rolling.max) else nil
+		local rem = if rolling then num(rolling.remaining) else nil
+		if rolling and max and max > 0 and rem then
+			table.insert(windows, pct_window("5h", (max - rem) / max * 100, time_ms(rolling.nextTickAt), nil, true))
+		end
+		local weekly = slot("weeklyTokenLimit")
+		if weekly then
+			local max_c, rem_c = money(weekly.maxCredits), money(weekly.remainingCredits)
+			local left = num(weekly.percentRemaining)
+			local used = if max_c and max_c > 0 and rem_c then (max_c - rem_c) / max_c * 100 elseif left then 100 - left else nil
+			if used then
+				table.insert(windows, pct_window("7d", used, time_ms(weekly.nextRegenAt), nil, true))
+			end
+		end
+	end
+	local search = slot("search")
+	local hourly: any = if search and type(search.hourly) == "table" then search.hourly else nil
+	local limit = if hourly then num(hourly.limit) else nil
+	local requests = if hourly then num(hourly.requests) else nil
+	if hourly and limit and limit > 0 and requests then
+		local sw = pct_window("Search 1h", requests / limit * 100, time_ms(hourly.renewsAt), nil, false)
+		sw.side = true
+		table.insert(windows, sw)
+	end
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows }
+end
+
+local function fetch_synthetic(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	sub_fetch("synthetic", "https://api.synthetic.new/v2/quotas", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, done, parse_synthetic)
+end
+
+-- --- OpenCode Go: opencode.ai/zen/go/v1/usage with an OpenCode API key ---
+
+-- `{ usage = { rolling = { status = "ok" | "rate-limited", percent, resetsAt }, weekly = { … }, monthly = { … } } }`
+-- (ai-usagebar src/opencode_go/types.rs and vendor.rs; GCMP src/quota/parsers/opencodeUsage.ts). percent is what is
+-- USED (0-100); resetsAt is ISO. rolling is the 5-hour window, weekly resets Monday 00:00 UTC, monthly follows the
+-- subscription date (no fixed length). A "rate-limited" window marks the source as at its limit (unverified).
+local function parse_opencode_go(body: any): SubOutcome
+	if type(body) ~= "table" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	if body.error ~= nil then
+		return { kind = "error", err = "usage API answered with an error" }
+	end
+	if type(body.usage) ~= "table" then
+		return { kind = "none" }
+	end
+	local specs: { { key: string, label: string, len: number? } } = {
+		{ key = "rolling", label = "5h", len = 5 * 3600 * 1000 },
+		{ key = "weekly", label = "7d", len = 7 * 86400 * 1000 },
+		{ key = "monthly", label = "Monthly", len = nil },
+	}
+	local windows: { Window } = {}
+	local limited = false
+	for _, spec in ipairs(specs) do
+		local w = body.usage[spec.key]
+		local used = if type(w) == "table" then num(w.percent) else nil
+		if used then
+			table.insert(windows, pct_window(spec.label, used, time_ms(w.resetsAt), spec.len, true))
+			limited = limited or w.status == "rate-limited"
+		end
+	end
+	if #windows == 0 then
+		return { kind = "none" }
+	end
+	return { kind = "ok", windows = windows, blocked = limited }
+end
+
+local function fetch_opencode_go(key: string?, done: (SubOutcome) -> ())
+	if not key then
+		done({ kind = "none" })
+		return
+	end
+	-- A key without a Go plan is answered HTTP 403 (EntitlementError): no plan, like Kimi's, not an error.
+	sub_fetch("opencode-go", "https://opencode.ai/zen/go/v1/usage", {
+		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+	}, function(out: SubOutcome)
+		if out.kind == "error" and out.err == "HTTP 403" then
+			-- soft: after earlier numbers a 403 (CDN, proxy, geo) counts as a failure and keeps them, as for Copilot.
+			done({ kind = "none", soft = true, err = out.err })
+		else
+			done(out)
+		end
+	end, parse_opencode_go)
+end
+
 SUB_PROVIDERS = ({
 	{
 		id = "codex",
@@ -3873,6 +4050,37 @@ SUB_PROVIDERS = ({
 		fetch = fetch_minimax,
 		parse = parse_minimax,
 		login_hint = "Check the MiniMax API key, then refresh.",
+	},
+	{
+		id = "ollama",
+		name = "Ollama Cloud",
+		logo = "ollama",
+		icon = "provider-ollama",
+		env = { "OLLAMA_API_KEY" },
+		fetch = fetch_ollama,
+		parse = parse_ollama,
+		login_hint = "Check the Ollama API key, then refresh.",
+	},
+	{
+		id = "synthetic",
+		name = "Synthetic",
+		logo = "synthetic",
+		icon = "provider-synthetic",
+		env = { "SYNTHETIC_API_KEY" },
+		fetch = fetch_synthetic,
+		parse = parse_synthetic,
+		login_hint = "Check the Synthetic API key, then refresh.",
+	},
+	{
+		id = "opencode-go",
+		name = "OpenCode Go",
+		logo = "opencode",
+		icon = "provider-opencode",
+		-- Only this variable and the plugin's own key sources; OpenCode's auth.json is not read.
+		env = { "OPENCODE_GO_API_KEY" },
+		fetch = fetch_opencode_go,
+		parse = parse_opencode_go,
+		login_hint = "Check the OpenCode Go API key, then refresh.",
 	},
 } :: { SubProvider })
 end
@@ -4340,7 +4548,8 @@ end
 local WINDOW_MS: { [string]: number } = { ["5h"] = 5 * 3600 * 1000, ["7d"] = 7 * 86400 * 1000 }
 
 -- `blocking`: once exhausted it stops the whole source (Claude), unlike one spent pool among several (agy).
-type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number? }
+-- `side`: shown as a row but never the headline while another window exists (Synthetic's Search 1h).
+type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 
 local function claude_windows(c: ClaudeSample): { Window }
 	local out: { Window } = {}
@@ -4378,9 +4587,12 @@ local function binding_window(windows: { Window }): Window?
 	local blocked: Window? = nil
 	local open: Window? = nil
 	local spent: Window? = nil
+	local side: Window? = nil
 	for _, w in ipairs(windows) do
 		local pct = w.used_pct
-		if pct ~= nil then
+		if pct ~= nil and w.side then
+			side = side or w
+		elseif pct ~= nil then
 			if pct >= 99.9 then
 				if w.blocking then
 					if blocked == nil or (w.resets_at_ms or 0) > (blocked.resets_at_ms or 0) then
@@ -4394,7 +4606,7 @@ local function binding_window(windows: { Window }): Window?
 			end
 		end
 	end
-	return blocked or open or spent
+	return blocked or open or spent or side
 end
 
 -- e.g. "81% 7d 3d5h", as Tern's own usage widget reads.
@@ -5119,6 +5331,9 @@ local sources: {
 		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
 		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
 		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
+		{ id = "ollama", name = "Ollama Cloud", logo = "ollama", does = "Sends your Ollama API key (environment, shell files, key_files, key_command or kv) to ollama.com every 5 min." },
+		{ id = "synthetic", name = "Synthetic", logo = "synthetic", does = "Sends your Synthetic API key (environment, shell files, key_files, key_command or kv) to api.synthetic.new every 5 min." },
+		{ id = "opencode-go", name = "OpenCode Go", logo = "opencode", does = "Sends your OpenCode Go API key (environment, shell files, key_files, key_command or kv) to opencode.ai every 5 min." },
 	},
 	PENDING_MS = 60 * 1000,
 	info = function(_id: string): SourceInfo?
@@ -6531,7 +6746,7 @@ end
 
 tern.chrome.widget("agents", {
 	name = "Agent quota",
-	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Gemini, Kimi Code, Z.ai, MiniMax and credit-balance providers",
+	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Gemini, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
 	icon = "gauge",
 	styles = { "bar", "ring", "graph", "text" },
 	render = function()
@@ -6561,15 +6776,22 @@ tern.chrome.widget("agy", {
 
 -- Each registry subscription has its own widget too, like Claude and agy.
 for _, p in ipairs(SUB_PROVIDERS) do
-	tern.chrome.widget(p.id, {
-		name = p.name .. " quota",
-		description = p.name .. " subscription usage",
-		icon = p.icon,
-		styles = { "bar", "ring", "graph", "text" },
-		render = function()
-			return render_sub(p)
-		end,
-	})
+	local function sub_widget(icon: string)
+		tern.chrome.widget(p.id, {
+			name = p.name .. " quota",
+			description = p.name .. " subscription usage",
+			icon = icon,
+			styles = { "bar", "ring", "graph", "text" },
+			render = function()
+				return render_sub(p)
+			end,
+		})
+	end
+	-- An unknown icon name (a Tern build without it) raises: retry once with the generic icon, never abort the load.
+	if not pcall(sub_widget, p.icon) then
+		warn_once(nil, "icon", p.id, "widget icon `" .. p.icon .. "` rejected, using sparkle")
+		sub_widget("sparkle")
+	end
 end
 
 -- Built-in providers with a `widget` id get their own widget (`credit` is OpenGateway's, kept for existing bars).
@@ -6596,7 +6818,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 		return if sources.act(ev.row, ev.act) then true else nil
 	end
 	if ev.act == "pin" then
-		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
+		local sub_id = string.match(ev.row, "^pin%-sub%-([%w%-]+)$")
 		local api_id = string.match(ev.row, "^api:(.+)$")
 		if sub_id then
 			set_pin(PIN_SUB_KEY, sub_id)
@@ -6608,7 +6830,7 @@ tern.on("widget_action", function(ev: WidgetActionEvent): boolean?
 		return nil
 	end
 	if ev.act == "up" or ev.act == "down" then
-		local sub_id = string.match(ev.row, "^pin%-sub%-(%a+)")
+		local sub_id = string.match(ev.row, "^pin%-sub%-([%w%-]+)$")
 		local api_id = string.match(ev.row, "^api:(.+)$")
 		local step = if ev.act == "up" then -1 else 1
 		if sub_id then

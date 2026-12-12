@@ -2,6 +2,18 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-12
+
+### Added
+
+- Three API-key subscriptions, found by their key variable and connected like Kimi Code, Z.ai and MiniMax (same key search order, `extra_env`, `key_command`, kv `<id>_api_key`; every 5 min, `Authorization: Bearer`; each has its own widget): **Ollama Cloud** (`ollama`, `OLLAMA_API_KEY`, `ollama.com/api/balance`): `5h` and `7d` from `included.session` / `included.weekly` `remaining_percent` (what is left), or one `Monthly` window from the dollar allowance (`allowance_usd`, `balance_usd`, `period.until`); **Synthetic** (`synthetic`, `SYNTHETIC_API_KEY`, `api.synthetic.new/v2/quotas`): `7d` from `planWeeklyLimit.percentRemaining` (percentage points left), or the older `rollingFiveHourLimit` / `weeklyTokenLimit` as `5h` / `7d`, plus `Search 1h` from `search.hourly`, with the next regeneration time as the reset time; **OpenCode Go** (`opencode-go`, `OPENCODE_GO_API_KEY`, `opencode.ai/zen/go/v1/usage`): `5h`, `7d` and `Monthly` from `usage.rolling`, `.weekly` and `.monthly` (`percent` used, `resetsAt`), *Limit reached* when a window says `rate-limited`. The response shapes come from other open-source clients (CodexBar, ai-usagebar, Synthetic's octofriend, GCMP) and have not been checked against live accounts. OpenCode's own `auth.json` login is not read. A key without a Go plan (HTTP 403) counts as no subscription, like Kimi's: the source hides and is asked every 30 min (after earlier numbers it counts as a failure and keeps them, as for Copilot); HTTP 401 stays *Key rejected*. `Search 1h` is not the headline while another window exists. An absurd reset time (not finite, or over ~3000 years away) shows no countdown. A widget icon the Tern build rejects falls back to `sparkle` with one warning.
+- Their ids can be used in `enable` / `disable`. A `providers` entry with one of these ids keeps working as a credit provider and turns the built-in subscription off, as for `kimi`. The card's *Show … in the bar* and move buttons match a subscription id with a `-` (`opencode-go`); they matched letters only.
+- Logos: `icons/providers/ollama.svg`, `synthetic.svg` and `opencode.svg` (local files, not in the repository); the widgets use Tern's `provider-ollama`, `provider-synthetic` and `provider-opencode` icons.
+
+### Not added
+
+- **ClinePass** and **Mistral**: no documented usage route.
+
 ## [0.10.0] - 2026-12-12
 
 ### Added
