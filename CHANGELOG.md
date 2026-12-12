@@ -2,11 +2,17 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.2] - 2026-12-12
+
+### Fixed
+
+- A saved API provider order that contains a provider from `config.json` is no longer cut short or reordered when `config.json` is a symlink or is read after the load (the bar showed the wrong provider and "Move down" did nothing); the order is rebuilt once those providers are known.
+
 ## [0.11.1] - 2026-12-12
 
 ### Fixed
 
-- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; the bar picks stay kept and show an outside change only after the next plugin write; reload after adding a logo, as before. The draw makes none of those calls in the steady state (1-2 calls on the first draw after a pick, move, Connect/Disconnect or a new provider). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
+- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; an outside change of `pin_api` / `pin_sub` is not seen until the plugin itself writes that pin (for example after an API provider's Disconnect) or the plugin is reloaded; reload after adding a logo, as before. The draw makes none of those calls in the steady state (the first draw after a pick, move, Connect/Disconnect or a new provider makes 1-4 calls, up to 3 seen). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
 
 ## [0.11.0] - 2026-12-12
 

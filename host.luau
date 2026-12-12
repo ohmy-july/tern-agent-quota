@@ -5128,6 +5128,18 @@ do
 	local kept: { [string]: { string } } = {}
 
 	order.get = function(group: string): { string }
+		local was = kept.api
+		if group == "api" and was then
+			-- The kept list is a permutation of the provider ids it was built from. Another set (a config provider
+			-- that arrived after the load warm-up) drops it, so it is rebuilt from the saved order.
+			local same = #was == #credit_providers
+			for _, p in ipairs(credit_providers) do
+				same = same and table.find(was, p.id) ~= nil
+			end
+			if not same then
+				kept.api = nil
+			end
+		end
 		local list = kept[group]
 		if not list then
 			list = order.merge(defaults(group), saved()[group])
