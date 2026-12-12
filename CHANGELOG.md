@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.5] - 2026-12-12
+
+### Changed
+
+- Internal split, no behavior change: `host.luau` is now a small entry plus seven modules next to it (`aq_core`, `aq_local`, `aq_credit`, `aq_subs`, `aq_view`, `aq_control`, `aq_block`), which frees the 200 top-level locals limit that new sources kept hitting. Values that change at run time live in one table (`rt`), and three back-references go through an `env` table. On a plugin linked over the WSL share the load takes longer (seven `require` calls; measured 37–100 ms each in a probe, not on this plugin); log lines that print a caught Lua error name the module file instead of `host.luau`.
+
 ## [0.11.4] - 2026-12-12
 
 ### Fixed
@@ -244,6 +250,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.11.5]: https://github.com/ohmy-july/tern-agent-quota/compare/632eafd...5cd237d
 [0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
 [0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b
 [0.11.2]: https://github.com/ohmy-july/tern-agent-quota/compare/a7bde32...b8b87cf

@@ -41,7 +41,7 @@ end
 -- The combined widget has one icon, the subscription's. The API figure it shows gets its logo before it: the title
 -- ends in `API:<logo>`, and the host leaves an em space before the figure and names the text before it, `‹42%›`. That
 -- text, set unseen in the same font from the text's left edge, places the logo in the em space: one rule per text the
--- host names (host.luau, render_agents). Without a name the logo follows the figures.
+-- host names (aq_view.luau, render_agents). Without a name the logo follows the figures.
 local AGENTS = ".wg[data-widget='agent-quota/agents']"
 local LEFT = AGENTS .. "[title*='› API:'] .wg-v"
 table.insert(rules, LEFT .. " { position: relative; }")
