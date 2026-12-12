@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.3] - 2026-12-12
+
+### Fixed
+
+- Documentation only: the 0.11.1 entry below now says correctly when an outside change of the bar picks (`pin_sub`, `pin_api`) shows up (when the plugin rereads the pin on a Disconnect, or after a reload; a pick made in the plugin replaces it) and that the first draw after a pick, move or Connect/Disconnect makes 1-4 host calls. No code change.
+
 ## [0.11.2] - 2026-12-12
 
 ### Fixed
@@ -12,7 +18,7 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ### Fixed
 
-- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; an outside change of `pin_api` / `pin_sub` is not seen until the plugin itself writes that pin (for example after an API provider's Disconnect) or the plugin is reloaded; reload after adding a logo, as before. The draw makes none of those calls in the steady state (the first draw after a pick, move, Connect/Disconnect or a new provider makes 1-4 calls, up to 3 seen). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
+- The draw of the *Agent quota* widget no longer calls Tern's kv and file system each time. Measured on Windows with 0.11.0 (plugin linked from WSL, `\\wsl.localhost`), a draw cost about 7 ms at the median, about 6 ms of it Tern host calls (kv reads and the logo `fs.exists`). The bar picks, kv `connected` / `disconnected` and the logo files are now read once and kept. `connected` / `disconnected` are read again at each detection pass and before each poll sends, so an outside edit of `kv.json` still counts there; an outside change of `pin_api` / `pin_sub` is not seen until the plugin reads that pin again (any Disconnect rereads `pin_sub`, an API provider's Disconnect rereads `pin_api`) or the plugin is reloaded, and a pick made in the plugin replaces the outside value instead of showing it; reload after adding a logo, as before. The draw makes none of those calls in the steady state (the first draw after a pick, move, Connect/Disconnect or a new provider makes 1-4 calls). Whether Tern counts host calls against the 4 ms `render` budget is unclear (its docs say native time is excluded), so the 5 s pause is only expected to be rarer: issue #4 stays open.
 
 ## [0.11.0] - 2026-12-12
 
