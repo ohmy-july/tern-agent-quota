@@ -6,8 +6,8 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ### Changed
 
-- A custom credit provider's `logo`, or its `id` when `logo` is not set or is rejected, picks a logo file only if it is letters, digits and `-` and does not end in `-dark`, the same rule `window.luau` applies. A provider whose `id` has `_` or ends in `-dark`, or whose `logo` ends in `-dark`, now keeps the generic icon in the block card.
-- Internal cleanup, no other behavior change: the text the Sources list shows before Confirm is the `does` field of each `SUB_PROVIDERS` entry (adding a source no longer needs a line in `lib/view.luau`); the logo file rule lives in one place (`provider_logo_path` in `lib/credit.luau`); the detection pass probes each source once and redraws once; `poll_sub` is the only caller of a registry source's `fetch` and checks there that the source is on.
+- A custom credit provider's `logo`, or its `id` when `logo` is not set or is rejected, picks a logo file only if it is letters, digits and `-` and does not end in `-dark`, the same rule `window.luau` applies. A `logo` ending in `-dark` now falls back to the `id`; a provider with no accepted `logo` whose `id` has `_` or ends in `-dark` now keeps the generic icon in the block card.
+- Internal cleanup, no other behavior change: the text the Sources list shows before Confirm is the `does` field of each `SUB_PROVIDERS` entry (adding a source no longer needs a line in `lib/view.luau`); the logo file rule lives in one place (`provider_logo_path` in `lib/credit.luau`); the detection pass probes each source once and redraws once; `poll_sub` is the only caller of a registry source's `fetch` and checks there that the source is on. The agy sample saved in `kv.json` no longer has `raw` or `remaining_pct`; `pool` and `by_key` stay.
 
 ## [0.12.0] - 2026-12-13
 
