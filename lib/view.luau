@@ -25,7 +25,6 @@ type AgyEntry = {
 	pool_label: string,
 	window_label: string,
 	used_pct: number?,
-	remaining_pct: number?,
 	disabled: boolean,
 	na: boolean,
 	resets_at_ms: number?,
@@ -34,8 +33,7 @@ type AgyEntry = {
 type AgySample = {
 	ok: boolean,
 	entries: { AgyEntry },
-	by_key: { [string]: AgyEntry },
-	raw: string,
+	by_key: { [string]: AgyEntry }, -- `<pool>_<window>`; with `pool`, read from kv.json by tools outside the plugin
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
@@ -104,7 +102,7 @@ type SubProvider = {
 	env: { string }?, -- API key variables (found like the credit keys); otherwise `detect` decides
 	detect: (() -> boolean)?,
 	fetch: (key: string?, done: (SubOutcome) -> ()) -> (),
-	parse: (body: any) -> SubOutcome, -- the vendor's answer (decoded JSON) to an outcome
+	does: string,
 	login_hint: string,
 }
 return function(env: any)
@@ -747,11 +745,7 @@ do
 			return
 		end
 		-- A button's label is at most 64 characters: a long name is cut, at a character's start.
-		local cut = math.min(#name, 50)
-		while cut > 0 and cut < #name and string.byte(name, cut + 1) // 64 == 2 do
-			cut -= 1
-		end
-		local short = string.sub(name, 1, cut)
+		local short = cut_bytes(name, 50)
 		table.insert(acts, 1, { id = "up", label = "Move " .. short .. " up" })
 		table.insert(acts, 2, { id = "down", label = "Move " .. short .. " down" })
 		row.tone = (if row.tone then row.tone .. " " else "") .. "mv" .. (if at == 1 then " mv-first" else "") .. (if at == count then " mv-last" else "")
@@ -902,6 +896,8 @@ end
 -- and forgets the source's numbers, history, pin and "seen" mark. Row ids: `src-head` (Done), `src-sum` (Manage),
 -- `src:<id>` (Connect, Disconnect), `ask:<id>` (Confirm, Cancel); `src-wsl`, `src-wsl-ask` (the WSL fallback row).
 type SourceInfo = { id: string, name: string, logo: string?, does: string, credit: boolean? }
+-- What connecting a source reads, runs and sends, shown before Confirm: Claude and agy are built in;
+-- the registry supplies the rest, in its order (appended below).
 local sources: {
 	list: { SourceInfo },
 	PENDING_MS: number,
@@ -919,14 +915,6 @@ local sources: {
 	list = {
 		{ id = "claude", name = "Claude", logo = "claude", does = "Runs `claude -p /usage` every 5 min, plus `claude auth status` when a run shows no usage, and reads what they print (uses the Claude app's bundled CLI if none found; else WSL). Sends nothing itself." },
 		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
-		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login)." },
-		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Runs `gh api /copilot_internal/user` every 5 min and reads its output (in WSL through wsl.exe when Windows has no gh). The plugin sends nothing itself." },
-		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
-		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
-		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
-		{ id = "ollama", name = "Ollama Cloud", logo = "ollama", does = "Sends your Ollama API key (environment, shell files, key_files, key_command or kv) to ollama.com every 5 min." },
-		{ id = "synthetic", name = "Synthetic", logo = "synthetic", does = "Sends your Synthetic API key (environment, shell files, key_files, key_command or kv) to api.synthetic.new every 5 min." },
-		{ id = "opencode-go", name = "OpenCode Go", logo = "opencode", does = "Sends your OpenCode Go API key (environment, shell files, key_files, key_command or kv) to opencode.ai every 5 min." },
 	},
 	PENDING_MS = 60 * 1000,
 	info = function(_id: string): SourceInfo?
@@ -976,21 +964,24 @@ local sources: {
 		return false
 	end,
 }
+for _, p in ipairs(SUB_PROVIDERS) do
+	table.insert(sources.list, { id = p.id, name = p.name, logo = p.logo, does = p.does })
+end
 do
 	-- Whether window.luau draws API provider `p`'s logo in the bar (the files it looks for; relative to the plugin's
 	-- directory: a linked plugin's `tern.plugin.dir` may be a verbatim UNC path, see window.luau). Each file is asked
 	-- once per load, as window.luau does (README: reload after adding a logo): on a linked plugin under
 	-- \\wsl.localhost one tern.fs.exists takes milliseconds, and the widget draw that asks has 4 ms.
 	local logo_files: { [string]: boolean } = {}
-	local function logo_file(rel: string): boolean
-		local known = logo_files[rel]
+	local function logo_file(path: string): boolean
+		local known = logo_files[path]
 		if known == nil then
-			local ok_fs, there = pcall(tern.fs.exists, "icons/" .. rel)
+			local ok_fs, there = pcall(tern.fs.exists, path)
 			if not ok_fs then
 				return false
 			end
 			known = there == true
-			logo_files[rel] = known
+			logo_files[path] = known
 		end
 		return known
 	end
@@ -999,8 +990,8 @@ do
 			return false
 		end
 		local logo = p.logo or p.id
-		local ruled = string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil
-		return (ruled and logo_file("providers/" .. logo .. ".svg")) or (logo == "openrouter" and logo_file("openrouter.svg")) or (logo == "opengateway" and logo_file("opengateway-light.svg"))
+		local path: string? = env.provider_logo_path(logo)
+		return (path ~= nil and logo_file(path)) or (logo == "openrouter" and logo_file("icons/openrouter.svg")) or (logo == "opengateway" and logo_file("icons/opengateway-light.svg"))
 	end
 
 	-- The credit provider behind a lower-case source id (built-in or from config.json).
@@ -1011,6 +1002,16 @@ do
 			end
 		end
 		return nil
+	end
+
+	-- Whether a source is an API credit one, and whether it can be connected now: a credit source needs a key name,
+	-- any other source a detected CLI or a key. `sources.status` words these; `new_count` counts the connectable.
+	local function source_flags(id: string): (boolean, boolean)
+		local credit = provider(id) ~= nil and (not gate.ids[id] or subs_cfg.off[id] == true)
+		if credit then
+			return true, not not gate.keyname[id]
+		end
+		return false, not not (gate.found[id] or gate.keyed[id])
 	end
 
 	-- A credit provider's line: what is sent, to which host, how often. The variable name, never the value.
@@ -1128,14 +1129,14 @@ do
 	end
 
 	sources.status = function(id: string): (string, string?)
-		local credit = provider(id) ~= nil and (not gate.ids[id] or subs_cfg.off[id] == true)
+		local credit, connectable = source_flags(id)
 		if gate.on[id] then
 			return connected_status(id)
 		elseif gate.off[id] then
 			return "Off in config.json", "muted"
 		elseif credit and gate.keyname[id] == "key_command" then
 			return "Configured (key command)", nil
-		elseif credit and gate.keyname[id] then
+		elseif credit and connectable then
 			return "API key found", nil
 		elseif not credit and gate.found[id] then
 			return "Detected", nil
@@ -1150,8 +1151,8 @@ do
 		local n = 0
 		local function check(id: string)
 			if not gate.on[id] and not gate.off[id] and not disconnected[id] then
-				local text = sources.status(id)
-				if text == "Detected" or text == "API key found" or text == "Configured (key command)" then
+				local _, connectable = source_flags(id)
+				if connectable then
 					n += 1
 				end
 			end
@@ -1577,6 +1578,7 @@ local function render_agents(): WidgetView?
 		-- With the logo file here, an em space before the API figure holds the logo, and the title names the text
 		-- before it (`‹42%›`): the window's sheet sets that text, unseen, before the logo to place it. Only a fixed
 		-- set of texts has a rule (window.luau); others keep the logo after the figures.
+		-- Keep this list in sync with `heads` in window.luau.
 		local n = tonumber(string.match(head, "^(%d+)%%$"))
 		local fixed = head == "" or (n ~= nil and n <= 100) or head == "…" or head == "stale" or head == "Unavailable" or head == "Login expired" or head == "Key rejected"
 		-- The API branch above added exactly one part, the last.

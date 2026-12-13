@@ -28,8 +28,8 @@ type CreditProvider = {
 type Window = { label: string, used_pct: number?, resets_at_ms: number?, resets_at_raw: string?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 return function(env: any)
 local BUILTIN_PROVIDERS, cancel_timer, clamp, command_runs, command_values, config_warn, credit_state, decode_json_safe, drop_credit, FETCH_TIMEOUT_MS, find_bin, find_key = env.BUILTIN_PROVIDERS, env.cancel_timer, env.clamp, env.command_runs, env.command_values, env.config_warn, env.credit_state, env.decode_json_safe, env.drop_credit, env.FETCH_TIMEOUT_MS, env.find_bin, env.find_key
-local gate, home_dir, kv_api_key, kv_get, kv_set, load_config, lookup, name_set, now_epoch_ms, num = env.gate, env.home_dir, env.kv_api_key, env.kv_get, env.kv_set, env.load_config, env.lookup, env.name_set, env.now_epoch_ms, env.num
-local parse_iso_ms, path_exists, PLATFORM, polls, read_env_files, refresh_quota_blocks, refresh_ui, rt, run_key_command, set_credit_key, trim = env.parse_iso_ms, env.path_exists, env.PLATFORM, env.polls, env.read_env_files, env.refresh_quota_blocks, env.refresh_ui, env.rt, env.run_key_command, env.set_credit_key, env.trim
+local env_nonempty, gate, home_dir, kv_api_key, kv_get, kv_set, load_config, lookup, name_set, now_epoch_ms, num = env.env_nonempty, env.gate, env.home_dir, env.kv_api_key, env.kv_get, env.kv_set, env.load_config, env.lookup, env.name_set, env.now_epoch_ms, env.num
+local parse_iso_ms, path_exists, PLATFORM, polls, read_env_files, refresh_ui, round, rt, run_key_command, set_credit_key, trim = env.parse_iso_ms, env.path_exists, env.PLATFORM, env.polls, env.read_env_files, env.refresh_ui, env.round, env.rt, env.run_key_command, env.set_credit_key, env.trim
 local warn_once, wsl_apply, wsl_path, wslcli = env.warn_once, env.wsl_apply, env.wsl_path, env.wslcli
 -- === Subscription providers (registry) ===
 -- Coding-plan subscriptions beyond Claude and agy. Each entry: how it is found (cheap stat checks in `detect`,
@@ -116,7 +116,7 @@ type SubProvider = {
 	env: { string }?, -- API key variables (found like the credit keys); otherwise `detect` decides
 	detect: (() -> boolean)?,
 	fetch: (key: string?, done: (SubOutcome) -> ()) -> (),
-	parse: (body: any) -> SubOutcome, -- the vendor's answer (decoded JSON) to an outcome
+	does: string,
 	login_hint: string,
 }
 
@@ -142,7 +142,7 @@ local CODEX_TIMEOUT_MS = 20000
 local CODEX_KILL_GRACE_MS = 3000
 
 local function window_label_for_mins(mins: number): string
-	local m = math.floor(mins + 0.5)
+	local m = round(mins)
 	if m > 0 and m % 1440 == 0 then
 		return string.format("%dd", m // 1440)
 	elseif m > 0 and m % 60 == 0 then
@@ -199,11 +199,7 @@ local function http_outcome(res: FetchResult): (SubOutcome?, any)
 	return nil, body
 end
 
-local function sub_fetch(id: string, url: string, opts: { [string]: any }, done: (SubOutcome) -> (), parse: (any) -> SubOutcome)
-	if not gate.enabled(id) then
-		done({ kind = "none" })
-		return
-	end
+local function sub_fetch(url: string, opts: { [string]: any }, done: (SubOutcome) -> (), parse: (any) -> SubOutcome)
 	opts.timeout_ms = FETCH_TIMEOUT_MS
 	local ok = pcall(tern.fetch, url, opts, function(res: FetchResult)
 		local out, body = http_outcome(res)
@@ -220,11 +216,24 @@ local function sub_fetch(id: string, url: string, opts: { [string]: any }, done:
 	end
 end
 
+-- The API-key sources: no key means no subscription; otherwise the same bearer request shape.
+local function bearer_fetch(url: string, parse: (any) -> SubOutcome): (key: string?, done: (SubOutcome) -> ()) -> ()
+	return function(key: string?, done: (SubOutcome) -> ())
+		if not key then
+			done({ kind = "none" })
+			return
+		end
+		sub_fetch(url, {
+			headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
+		}, done, parse)
+	end
+end
+
 -- --- Codex: `codex app-server` (stdio JSON-RPC), the same rate limits the Codex CLI shows ---
 
 local function codex_home(): string?
-	local env_home = tern.getenv("CODEX_HOME")
-	if type(env_home) == "string" and env_home ~= "" then
+	local env_home = env_nonempty("CODEX_HOME")
+	if env_home then
 		return env_home
 	end
 	local home = home_dir()
@@ -342,10 +351,6 @@ end
 -- Codex answers only while its stdin stays open, so it is spawned, asked, and stopped once the answer (id 2)
 -- is in. The plugin never reads ~/.codex/auth.json; app-server uses the CLI's own login.
 local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
-	if not gate.enabled("codex") then
-		done({ kind = "none" })
-		return
-	end
 	local argv, from_wsl = wslcli.codex()
 	if not argv then
 		done({ kind = "none" })
@@ -523,10 +528,6 @@ local function copilot_gh_error(res: any): SubOutcome
 end
 
 local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
-	if not gate.enabled("copilot") then
-		done({ kind = "none" })
-		return
-	end
 	local argv, from_wsl = wslcli.copilot()
 	if not argv then
 		done({ kind = "none" })
@@ -653,16 +654,6 @@ local function parse_kimi(body: any): SubOutcome
 	return { kind = "ok", windows = windows }
 end
 
-local function fetch_kimi(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
-	sub_fetch("kimi", "https://api.kimi.com/coding/v1/usages", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, done, parse_kimi)
-end
-
 -- --- Z.ai GLM Coding Plan: api.z.ai/api/monitor/usage/quota/limit with a z.ai API key ---
 
 -- Only the units both reference implementations agree on (3 = hours, 6 = weeks) name a window.
@@ -725,16 +716,6 @@ local function parse_zai(body: any): SubOutcome
 	return { kind = "ok", windows = windows, plan = if type(plan) == "string" then plan else nil }
 end
 
-local function fetch_zai(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
-	sub_fetch("zai", "https://api.z.ai/api/monitor/usage/quota/limit", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, done, parse_zai)
-end
-
 -- --- MiniMax Token/Coding Plan: api.minimax.io/v1/token_plan/remains with a MiniMax API key ---
 
 local MINIMAX_EXHAUSTED = 2
@@ -784,16 +765,6 @@ local function parse_minimax(body: any): SubOutcome
 	return { kind = "ok", windows = windows }
 end
 
-local function fetch_minimax(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
-	sub_fetch("minimax", "https://api.minimax.io/v1/token_plan/remains", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, done, parse_minimax)
-end
-
 -- --- Ollama Cloud: ollama.com/api/balance with an Ollama API key ---
 
 -- Two shapes (CodexBar Plugins/ollama-api.ts; ai-usagebar src/ollama/types.rs and its captured fixtures):
@@ -828,16 +799,6 @@ local function parse_ollama(body: any): SubOutcome
 		return { kind = "none" }
 	end
 	return { kind = "ok", windows = windows }
-end
-
-local function fetch_ollama(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
-	sub_fetch("ollama", "https://ollama.com/api/balance", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, done, parse_ollama)
 end
 
 -- --- Synthetic: api.synthetic.new/v2/quotas with a Synthetic API key ---
@@ -901,16 +862,6 @@ local function parse_synthetic(body: any): SubOutcome
 	return { kind = "ok", windows = windows }
 end
 
-local function fetch_synthetic(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
-	sub_fetch("synthetic", "https://api.synthetic.new/v2/quotas", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, done, parse_synthetic)
-end
-
 -- --- OpenCode Go: opencode.ai/zen/go/v1/usage with an OpenCode API key ---
 
 -- `{ usage = { rolling = { status = "ok" | "rate-limited", percent, resetsAt }, weekly = { … }, monthly = { … } } }`
@@ -949,21 +900,15 @@ local function parse_opencode_go(body: any): SubOutcome
 end
 
 local function fetch_opencode_go(key: string?, done: (SubOutcome) -> ())
-	if not key then
-		done({ kind = "none" })
-		return
-	end
 	-- A key without a Go plan is answered HTTP 403 (EntitlementError): no plan, like Kimi's, not an error.
-	sub_fetch("opencode-go", "https://opencode.ai/zen/go/v1/usage", {
-		headers = { ["Authorization"] = "Bearer " .. key, ["Accept"] = "application/json" },
-	}, function(out: SubOutcome)
+	bearer_fetch("https://opencode.ai/zen/go/v1/usage", parse_opencode_go)(key, function(out: SubOutcome)
 		if out.kind == "error" and out.err == "HTTP 403" then
 			-- soft: after earlier numbers a 403 (CDN, proxy, geo) counts as a failure and keeps them, as for Copilot.
 			done({ kind = "none", soft = true, err = out.err })
 		else
 			done(out)
 		end
-	end, parse_opencode_go)
+	end)
 end
 
 SUB_PROVIDERS = ({
@@ -977,7 +922,7 @@ SUB_PROVIDERS = ({
 			return wslcli.codex() ~= nil
 		end,
 		fetch = fetch_codex,
-		parse = parse_codex_reply,
+		does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login).",
 		login_hint = "Sign in again with `codex login`, then refresh.",
 	},
 	{
@@ -989,7 +934,7 @@ SUB_PROVIDERS = ({
 			return wslcli.copilot() ~= nil
 		end,
 		fetch = fetch_copilot,
-		parse = parse_copilot,
+		does = "Runs `gh api /copilot_internal/user` every 5 min and reads its output (in WSL through wsl.exe when Windows has no gh). The plugin sends nothing itself.",
 		login_hint = "Sign in again with `gh auth login`, then refresh.",
 	},
 	{
@@ -998,8 +943,8 @@ SUB_PROVIDERS = ({
 		logo = "kimi-code",
 		icon = "provider-kimi-code",
 		env = { "KIMI_CODE_API_KEY", "KIMI_API_KEY" },
-		fetch = fetch_kimi,
-		parse = parse_kimi,
+		fetch = bearer_fetch("https://api.kimi.com/coding/v1/usages", parse_kimi),
+		does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min.",
 		login_hint = "Check the Kimi Code API key, then refresh.",
 	},
 	{
@@ -1008,8 +953,8 @@ SUB_PROVIDERS = ({
 		logo = "zai",
 		icon = "provider-zai",
 		env = { "ZAI_API_KEY", "Z_AI_API_KEY" },
-		fetch = fetch_zai,
-		parse = parse_zai,
+		fetch = bearer_fetch("https://api.z.ai/api/monitor/usage/quota/limit", parse_zai),
+		does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min.",
 		login_hint = "Check the z.ai API key, then refresh.",
 	},
 	{
@@ -1018,8 +963,8 @@ SUB_PROVIDERS = ({
 		logo = "minimax-code",
 		icon = "provider-minimax-code",
 		env = { "MINIMAX_CODE_API_KEY", "MINIMAX_CODING_API_KEY", "MINIMAX_API_KEY" },
-		fetch = fetch_minimax,
-		parse = parse_minimax,
+		fetch = bearer_fetch("https://api.minimax.io/v1/token_plan/remains", parse_minimax),
+		does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min.",
 		login_hint = "Check the MiniMax API key, then refresh.",
 	},
 	{
@@ -1028,8 +973,8 @@ SUB_PROVIDERS = ({
 		logo = "ollama",
 		icon = "provider-ollama",
 		env = { "OLLAMA_API_KEY" },
-		fetch = fetch_ollama,
-		parse = parse_ollama,
+		fetch = bearer_fetch("https://ollama.com/api/balance", parse_ollama),
+		does = "Sends your Ollama API key (environment, shell files, key_files, key_command or kv) to ollama.com every 5 min.",
 		login_hint = "Check the Ollama API key, then refresh.",
 	},
 	{
@@ -1038,8 +983,8 @@ SUB_PROVIDERS = ({
 		logo = "synthetic",
 		icon = "provider-synthetic",
 		env = { "SYNTHETIC_API_KEY" },
-		fetch = fetch_synthetic,
-		parse = parse_synthetic,
+		fetch = bearer_fetch("https://api.synthetic.new/v2/quotas", parse_synthetic),
+		does = "Sends your Synthetic API key (environment, shell files, key_files, key_command or kv) to api.synthetic.new every 5 min.",
 		login_hint = "Check the Synthetic API key, then refresh.",
 	},
 	{
@@ -1050,14 +995,16 @@ SUB_PROVIDERS = ({
 		-- Only this variable and the plugin's own key sources; OpenCode's auth.json is not read.
 		env = { "OPENCODE_GO_API_KEY" },
 		fetch = fetch_opencode_go,
-		parse = parse_opencode_go,
+		does = "Sends your OpenCode Go API key (environment, shell files, key_files, key_command or kv) to opencode.ai every 5 min.",
 		login_hint = "Check the OpenCode Go API key, then refresh.",
 	},
 } :: { SubProvider })
 end
 
+-- gate.ids starts with claude/agy (core); the registry adds its sources.
 local sub_by_id: { [string]: SubProvider } = {}
 for _, p in ipairs(SUB_PROVIDERS) do
+	gate.ids[p.id] = true
 	sub_by_id[p.id] = p
 end
 
@@ -1105,7 +1052,6 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 			subs_cfg.seen[p.id] = true
 			kv_set(subs_cfg.seen_key, subs_cfg.seen)
 		end
-		refresh_ui()
 	elseif out.kind == "none" then
 		st.delay_ms = SUB_NONE_POLL_MS
 		if st.last_err ~= "none" then
@@ -1113,22 +1059,14 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 			tern.log.info("agent-quota: " .. p.id .. " login found, but no subscription usage to show")
 		end
 		st.last_msg = nil
-		local was_shown = not st.hidden
 		st.hidden = true
 		st.sample = nil
-		if was_shown then
-			refresh_ui()
-		end
 	elseif out.kind == "expired" then
 		st.delay_ms = SUB_POLL_MS
 		set_sub_error(p, st, "expired", "login expired" .. (if out.err then " (" .. out.err .. ")" else ""))
-		local was_shown = not st.hidden
 		-- A source that never showed numbers here stays hidden (and out of the bar) while its login is expired.
 		st.hidden = not subs_cfg.seen[p.id]
 		st.sample = { ok = false, expired = true, windows = {}, observed_ms = now_ms }
-		if was_shown or not st.hidden then
-			refresh_ui()
-		end
 	else
 		local msg = out.err or "unknown error"
 		set_sub_error(p, st, "err:" .. msg, msg)
@@ -1141,13 +1079,12 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		if had_ok then
 			local prev = st.sample :: SubSample
 			prev.stale = true
-			refresh_ui()
-		else
-			refresh_quota_blocks()
 		end
 	end
 end
 
+-- Checks gate.enabled; calls refresh_ui on any response (ok, none, expired, error), except when the plugin was
+-- unloaded or the state replaced, a WSL response is dropped, or fetch raises.
 poll_sub = function(id: string)
 	local p = sub_by_id[id]
 	local st = sub_state[id]
@@ -1174,7 +1111,7 @@ poll_sub = function(id: string)
 			schedule_sub(id, st)
 			return
 		end
-		-- apply_sub_outcome redraws; an error there must not keep the next ask from being armed.
+		-- An error in the state update must not keep the next ask from being armed.
 		local ok_apply, apply_err = pcall(apply_sub_outcome, p, st, out)
 		if not ok_apply then
 			tern.log.warn("agent-quota: " .. id .. " outcome failed: " .. tostring(apply_err))
@@ -1234,17 +1171,15 @@ local function set_sub_present(p: SubProvider, present: boolean, key: string?): 
 	return true
 end
 
--- Stat checks only (no reads, no processes): runs with every detection pass and on Refresh.
-local function detect_subs(): boolean
+-- Stat checks only (no reads, no processes): runs with every detection pass and on Refresh. `found` is the pass's
+-- detection map (detect_once), so a source is not probed twice.
+local function detect_subs(found: { [string]: boolean }): boolean
 	local changed = false
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
-			-- A source that is off is not even looked for.
-			local ok, found = true, false
-			if gate.on[p.id] and not subs_cfg.off[p.id] then
-				ok, found = pcall(p.detect)
-			end
-			if set_sub_present(p, ok and found == true, nil) then
+			-- detect_once probes every source regardless of on/off; only enabled, non-overridden ones are started.
+			local present = gate.on[p.id] == true and not subs_cfg.off[p.id] and found[p.id] == true
+			if set_sub_present(p, present, nil) then
 				changed = true
 			end
 		end
@@ -1420,8 +1355,8 @@ local function detect_credit_providers(): boolean
 			return command_values[id]
 		end
 		for _, name in ipairs(names) do
-			local v = tern.getenv(name)
-			if type(v) == "string" and v ~= "" then
+			local v = env_nonempty(name)
+			if v then
 				return v
 			end
 			local found = lookup(profiles, { name }) or lookup(extra, { name })

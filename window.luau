@@ -46,6 +46,7 @@ local AGENTS = ".wg[data-widget='agent-quota/agents']"
 local LEFT = AGENTS .. "[title*='› API:'] .wg-v"
 table.insert(rules, LEFT .. " { position: relative; }")
 table.insert(rules, LEFT .. "::after { position: absolute; left: 0; top: 0; bottom: 0; white-space: pre; color: transparent; padding-right: 1em; background-position: right center; background-size: 1em auto; background-repeat: no-repeat; }")
+-- Keep in sync with `fixed` in lib/view.luau (render_agents).
 local heads = { "", "…", "stale", "Unavailable", "Login expired", "Key rejected" }
 for n = 0, 100 do
 	table.insert(heads, tostring(n) .. "%")

@@ -15,7 +15,6 @@ type AgyEntry = {
 	pool_label: string,
 	window_label: string,
 	used_pct: number?,
-	remaining_pct: number?,
 	disabled: boolean,
 	na: boolean,
 	resets_at_ms: number?,
@@ -24,8 +23,7 @@ type AgyEntry = {
 type AgySample = {
 	ok: boolean,
 	entries: { AgyEntry },
-	by_key: { [string]: AgyEntry },
-	raw: string,
+	by_key: { [string]: AgyEntry }, -- `<pool>_<window>`; with `pool`, read from kv.json by tools outside the plugin
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
@@ -358,14 +356,10 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 				local val_clean = trim(string.gsub(val_raw, "%%$", ""))
 				local rem_num = tonumber(val_clean)
 				local disabled = string.lower(val_raw) == "disabled"
-				local used_pct: number? = nil
-				local rem_pct: number? = nil
+				local rem_pct = if rem_num ~= nil then clamp(rem_num, 0, 100) else nil
+				local used_pct: number? = if rem_pct ~= nil then 100 - rem_pct else nil
 				local na = false
-				if rem_num ~= nil then
-					local clamped_rem = clamp(rem_num, 0, 100)
-					rem_pct = clamped_rem
-					used_pct = 100 - clamped_rem
-				elseif not disabled then
+				if rem_pct == nil and not disabled then
 					na = true
 				end
 
@@ -376,7 +370,6 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 					pool_label = pool_label,
 					window_label = win_label,
 					used_pct = used_pct,
-					remaining_pct = rem_pct,
 					disabled = disabled,
 					na = na,
 					resets_at_ms = parse_iso_ms(resets_at_raw),
@@ -413,7 +406,6 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 		ok = true,
 		entries = ordered,
 		by_key = by_key,
-		raw = stdout,
 		observed_ms = observed_ms,
 	}
 end
@@ -742,7 +734,11 @@ end
 function wslcli.cmd(name: string, id: string, args: { string }, extra_env: { string }?): ({ string }?, boolean, boolean)
 	local bin = find_bin(name)
 	local from_app = false
-	if not bin and name == "claude" and not (rt.claude_app_skip and wslcli.bin(name, id) ~= nil) then
+	local wsl_bin: string? = nil
+	if not bin and name == "claude" and rt.claude_app_skip then
+		wsl_bin = wslcli.bin(name, id)
+	end
+	if not bin and name == "claude" and wsl_bin == nil then
 		bin = claude_app_bin()
 		from_app = bin ~= nil
 	end
@@ -753,9 +749,11 @@ function wslcli.cmd(name: string, id: string, args: { string }, extra_env: { str
 		end
 		return argv, false, from_app
 	end
-	local linux_bin = wslcli.bin(name, id)
-	if linux_bin then
-		return wslcli.argv(linux_bin, args, id, extra_env), true, false
+	if not (name == "claude" and rt.claude_app_skip) then
+		wsl_bin = wslcli.bin(name, id)
+	end
+	if wsl_bin then
+		return wslcli.argv(wsl_bin, args, id, extra_env), true, false
 	end
 	return nil, false, false
 end
@@ -774,19 +772,8 @@ end
 
 -- What runs `agy`: the Windows binary, else (WSL fallback on) the one in the WSL home. Second value: it is the WSL one.
 function wslcli.agy(): ({ string }?, boolean)
-	local bin = find_bin("agy")
-	if bin then
-		local argv = { bin }
-		for _, arg in ipairs(AGY_ARGS) do
-			table.insert(argv, arg)
-		end
-		return argv, false
-	end
-	local linux_bin = wslcli.bin("agy", "agy")
-	if linux_bin then
-		return wslcli.argv(linux_bin, AGY_ARGS, "agy"), true
-	end
-	return nil, false
+	local argv, from_wsl = wslcli.cmd("agy", "agy", AGY_ARGS)
+	return argv, from_wsl
 end
 
 -- Runs `claude -p /usage ...` and parses stdout. `manual`: asked by Refresh.
@@ -1017,7 +1004,7 @@ local function poll_agy()
 		clear_agy_error()
 		parsed.wsl = if from_wsl then true else nil
 		latest.agy = parsed
-		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, raw = "", observed_ms = parsed.observed_ms, wsl = parsed.wsl })
+		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, observed_ms = parsed.observed_ms, wsl = parsed.wsl })
 		refresh_ui()
 	end)
 

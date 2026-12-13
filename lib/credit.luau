@@ -46,7 +46,7 @@ type CreditState = {
 	last_err: string?,
 }
 return function(env: any)
-local cancel_timer, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS, cut_bytes, decode_json_safe, FETCH_TIMEOUT_MS, gate, home_dir, kv_api_key, kv_get, now_epoch_ms, path_exists = env.cancel_timer, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS, env.cut_bytes, env.decode_json_safe, env.FETCH_TIMEOUT_MS, env.gate, env.home_dir, env.kv_api_key, env.kv_get, env.now_epoch_ms, env.path_exists
+local cancel_timer, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS, cut_bytes, decode_json_safe, env_nonempty, FETCH_TIMEOUT_MS, gate, home_dir, kv_api_key, kv_get, now_epoch_ms, path_exists = env.cancel_timer, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS, env.cut_bytes, env.decode_json_safe, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.gate, env.home_dir, env.kv_api_key, env.kv_get, env.now_epoch_ms, env.path_exists
 local PLATFORM, polls, read_file_safe, refresh_quota_blocks, refresh_ui, rt, trim, warn_once, wsl_root_for = env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks, env.refresh_ui, env.rt, env.trim, env.warn_once, env.wsl_root_for
 -- === Credit providers (registry) ===
 
@@ -96,6 +96,32 @@ local function parse_openrouter_key(body: any): (CreditFields?, string?)
 		return { used = d.usage, note = "key has no limit" }, nil
 	end
 	return nil, "response missing data.limit_remaining/usage"
+end
+
+local function json_path(root: any, path: string): any
+	local cur = root
+	for seg in string.gmatch(path, "[^%.]+") do
+		if type(cur) ~= "table" then
+			return nil
+		end
+		local idx = tonumber(seg)
+		cur = if idx then cur[idx] else cur[seg]
+	end
+	return cur
+end
+
+local function balance_parser(path: string, currency: string?, scale: number?, used_path: string?): (any) -> (CreditFields?, string?)
+	return function(body: any): (CreditFields?, string?)
+		local balance = if type(body) == "table" then num(json_path(body, path)) else nil
+		if balance == nil then
+			return nil, "response missing " .. path
+		end
+		if scale then
+			balance = balance / scale
+		end
+		local used = if used_path then num(json_path(body, used_path)) else nil
+		return { balance = balance, used = used, currency = currency }, nil
+	end
 end
 
 -- Built-in providers. Adding one = one entry here plus a parser above; detection, polling, backoff,
@@ -189,17 +215,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		env = { "MOONSHOT_API_KEY" },
 		-- { data = { available_balance, voucher_balance, cash_balance } }, CNY
 		endpoints = {
-			{
-				url = "https://api.moonshot.cn/v1/users/me/balance",
-				parse = function(body: any): (CreditFields?, string?)
-					local d: any = if type(body) == "table" then body.data else nil
-					local balance = if type(d) == "table" then num(d.available_balance) else nil
-					if balance == nil then
-						return nil, "response missing data.available_balance"
-					end
-					return { balance = balance, currency = "CNY" }, nil
-				end,
-			},
+			{ url = "https://api.moonshot.cn/v1/users/me/balance", parse = balance_parser("data.available_balance", "CNY") },
 		},
 		header = "Authorization",
 		scheme = "Bearer",
@@ -212,17 +228,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		env = { "SILICONFLOW_API_KEY" },
 		-- { data = { totalBalance = "…", … } }, CNY
 		endpoints = {
-			{
-				url = "https://api.siliconflow.cn/v1/user/info",
-				parse = function(body: any): (CreditFields?, string?)
-					local d: any = if type(body) == "table" then body.data else nil
-					local balance = if type(d) == "table" then num(d.totalBalance) else nil
-					if balance == nil then
-						return nil, "response missing data.totalBalance"
-					end
-					return { balance = balance, currency = "CNY" }, nil
-				end,
-			},
+			{ url = "https://api.siliconflow.cn/v1/user/info", parse = balance_parser("data.totalBalance", "CNY") },
 		},
 		header = "Authorization",
 		scheme = "Bearer",
@@ -235,16 +241,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		env = { "PPIO_API_KEY" },
 		-- { availableBalance = "…" } in 1/10000 CNY
 		endpoints = {
-			{
-				url = "https://api.ppio.com/openapi/v1/billing/balance/detail",
-				parse = function(body: any): (CreditFields?, string?)
-					local units = if type(body) == "table" then num(body.availableBalance) else nil
-					if units == nil then
-						return nil, "response missing availableBalance"
-					end
-					return { balance = units / 10000, currency = "CNY" }, nil
-				end,
-			},
+			{ url = "https://api.ppio.com/openapi/v1/billing/balance/detail", parse = balance_parser("availableBalance", "CNY", 10000) },
 		},
 		header = "Authorization",
 		scheme = "Bearer",
@@ -257,16 +254,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		env = { "NOVITA_API_KEY" },
 		-- { availableBalance = "…" } in 1/10000 USD
 		endpoints = {
-			{
-				url = "https://api.novita.ai/openapi/v1/billing/balance/detail",
-				parse = function(body: any): (CreditFields?, string?)
-					local units = if type(body) == "table" then num(body.availableBalance) else nil
-					if units == nil then
-						return nil, "response missing availableBalance"
-					end
-					return { balance = units / 10000 }, nil
-				end,
-			},
+			{ url = "https://api.novita.ai/openapi/v1/billing/balance/detail", parse = balance_parser("availableBalance", nil, 10000) },
 		},
 		header = "Authorization",
 		scheme = "Bearer",
@@ -280,16 +268,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		env = { "AI_GATEWAY_API_KEY" },
 		-- { balance = "…", total_used = "…" }, USD
 		endpoints = {
-			{
-				url = "https://ai-gateway.vercel.sh/v1/credits",
-				parse = function(body: any): (CreditFields?, string?)
-					local balance = if type(body) == "table" then num(body.balance) else nil
-					if balance == nil then
-						return nil, "response missing balance"
-					end
-					return { balance = balance, used = num(body.total_used) }, nil
-				end,
-			},
+			{ url = "https://ai-gateway.vercel.sh/v1/credits", parse = balance_parser("balance", nil, nil, "total_used") },
 		},
 		header = "Authorization",
 		scheme = "Bearer",
@@ -297,13 +276,23 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	},
 }
 
+-- Valid provider logo name (`[A-Za-z0-9-]+`, not ending in `-dark`, matching window.luau) -> `"icons/providers/<logo>.svg"`.
+env.provider_logo_path = function(logo: any): string?
+	if type(logo) == "string" and string.match(logo, "^[%w%-]+$") ~= nil and string.match(logo, "%-dark$") == nil then
+		return "icons/providers/" .. logo .. ".svg"
+	end
+	return nil
+end
+
 local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true, shell = true }
 for _, p in ipairs(BUILTIN_PROVIDERS) do
+	gate.credit_ids[p.id] = true
 	RESERVED_IDS[p.id] = true
 	-- The widget-less built-ins take Tern's `provider-<logo>` icon only with the logo file here, like a config provider.
 	if p.widget == nil and p.icon == "sparkle" then
 		local logo = p.logo or p.id
-		if path_exists("icons/providers/" .. logo .. ".svg") then
+		local logo_path = env.provider_logo_path(logo)
+		if logo_path and path_exists(logo_path) then
 			p.icon = "provider-" .. logo
 		end
 	end
@@ -348,23 +337,12 @@ local function string_list(raw: any): { string }
 	return out
 end
 
-local function json_path(root: any, path: string): any
-	local cur = root
-	for seg in string.gmatch(path, "[^%.]+") do
-		if type(cur) ~= "table" then
-			return nil
-		end
-		local idx = tonumber(seg)
-		cur = if idx then cur[idx] else cur[seg]
-	end
-	return cur
-end
-
 -- A config `providers` entry: { id, name?, logo?, env, url, balance? | total+used, header?, scheme?, currency? }.
 local function custom_provider(e: any): (CreditProvider?, string?)
 	if type(e) ~= "table" then
 		return nil, "providers entry is not an object"
 	end
+	local provider_logo_path: (logo: any) -> string? = env.provider_logo_path
 	local id: any = e.id
 	-- At most 58 characters: card row ids built from it (`ask:<id>`, `api:<id>`) may be 64.
 	if type(id) ~= "string" or not string.match(id, "^[%w_-]+$") or #id > 58 then
@@ -424,9 +402,9 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		return { balance = balance, total = total, used = used, currency = currency }, nil
 	end
 	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
-	local logo: string = if type(e.logo) == "string" and string.match(e.logo, "^[%w%-]+$") then e.logo else id
-	local ok_logo, has_logo = pcall(tern.fs.exists, "icons/providers/" .. logo .. ".svg")
-	local known = ok_logo and has_logo == true
+	local logo: string = if provider_logo_path(e.logo) then e.logo else id
+	local logo_path = provider_logo_path(logo)
+	local known = if logo_path then path_exists(logo_path) else false
 	return {
 		id = id,
 		logo = if known then logo else nil,
@@ -454,6 +432,22 @@ type Config = {
 	pending: boolean, -- a symlinked config.json is still being resolved (gate.scan): nothing here is known yet
 }
 
+-- One read + BOM strip + JSON decode for gate.scan and load_config; `object_only` skips decoding unless the text starts with `{` (after optional whitespace).
+local function read_config_file(path: string, object_only: boolean?): (string?, any?, string?, boolean)
+	local text, read_err, pending = read_file_safe(path)
+	if not text then
+		return nil, nil, read_err, pending
+	end
+	if string.sub(text, 1, 3) == "\239\187\191" then
+		text = string.sub(text, 4)
+	end
+	if object_only and not string.match(text, "^%s*{") then
+		return text, nil, nil, false
+	end
+	local raw, dec_err = decode_json_safe(text)
+	return text, raw, dec_err, false
+end
+
 -- What turns a source on: `(config enable ∪ kv connected) − kv disconnected − config disable`, for subscription
 -- sources and API credit providers (built-in and config `providers`, by lower-case id). Every existing config.json
 -- (data dir and plugin dir) is read and their lists are merged; `disable` always wins, also over a click. A Connect
@@ -470,17 +464,10 @@ gate.scan = function(fresh: boolean?): ({ [string]: boolean }, boolean, { [strin
 	-- One file as a JSON object, or nil (and whether its read is pending). A top level that is not an object (`[]`
 	-- decodes to an empty table too, so the text is checked) does not count.
 	local function read_object(path: string): (any?, boolean)
-		local text, _, pending = read_file_safe(path)
+		local text, raw, _, pending = read_config_file(path, true)
 		if not text then
 			return nil, pending
 		end
-		if string.sub(text, 1, 3) == "\239\187\191" then
-			text = string.sub(text, 4)
-		end
-		if not string.match(text, "^%s*{") then
-			return nil, false
-		end
-		local raw = decode_json_safe(text)
 		return if type(raw) == "table" then raw else nil, false
 	end
 	local on: { [string]: boolean } = {}
@@ -619,20 +606,16 @@ local function load_config(fresh: boolean?): Config
 	end
 	for _, path in ipairs(gate.paths) do
 		if path_exists(path) then
-			local text, read_err, waits = read_file_safe(path)
+			local text, raw, err, waits = read_config_file(path)
 			if waits then
 				cfg.pending, cfg.broken = true, true
 				return cfg
 			elseif not text then
-				config_warn(path .. " unreadable (" .. tostring(read_err) .. ")")
+				config_warn(path .. " unreadable (" .. tostring(err) .. ")")
 				return cfg
 			end
-			if string.sub(text, 1, 3) == "\239\187\191" then
-				text = string.sub(text, 4)
-			end
-			local raw, dec_err = decode_json_safe(text)
 			if type(raw) ~= "table" then
-				config_warn(path .. " is not a JSON object (" .. tostring(dec_err) .. ")")
+				config_warn(path .. " is not a JSON object (" .. tostring(err) .. ")")
 				return cfg
 			end
 			cfg.key_files = string_list(raw.key_files)
@@ -681,7 +664,7 @@ local function load_config(fresh: boolean?): Config
 					if type(e) == "table" and type(e.id) == "string" then
 						table.insert(cfg.provider_ids, e.id)
 					end
-					local p, err = custom_provider(e)
+					local p, perr = custom_provider(e)
 					local eid: string? = if type(e) == "table" and type(e.id) == "string" then e.id else nil
 					local cid = if eid then string.lower(eid) else nil
 					if not p and cid and gate.new_ids[cid] then
@@ -704,7 +687,7 @@ local function load_config(fresh: boolean?): Config
 						seen[string.lower(p.id)] = true
 						table.insert(cfg.providers, p)
 					else
-						config_warn(err or "invalid provider entry")
+						config_warn(perr or "invalid provider entry")
 					end
 				end
 			end
@@ -772,8 +755,7 @@ end
 
 -- Whether a variable name is set to a non-empty value in the environment, a shell profile or a key file.
 local function name_set(name: string, profiles: { { [string]: string } }, extra: { { [string]: string } }): boolean
-	local v = tern.getenv(name)
-	return (type(v) == "string" and v ~= "") or lookup(profiles, { name }) ~= nil or lookup(extra, { name }) ~= nil
+	return env_nonempty(name) ~= nil or lookup(profiles, { name }) ~= nil or lookup(extra, { name }) ~= nil
 end
 
 -- Keys that only exist once a program has run: the user's `key_command`s. They run in the background; their
@@ -872,8 +854,8 @@ local function find_key(p: { id: string, env: { string } }, profiles: { { [strin
 		return command_values[p.id]
 	end
 	for _, name in ipairs(p.env) do
-		local v = tern.getenv(name)
-		if type(v) == "string" and v ~= "" then
+		local v = env_nonempty(name)
+		if v ~= nil then
 			return v
 		end
 	end

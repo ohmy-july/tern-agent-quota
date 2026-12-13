@@ -321,17 +321,8 @@ local function render_quota_block(cx: BlockCx): BlockView
 		table.insert(cards, src_card)
 	end
 
-	local body: Node
-	if #cards > 0 then
-		body = ui.node("col", { key = "sources", gap = "md" }, cards)
-	else
-		body = ui.node("empty", {
-			key = "sources",
-			icon = "gauge",
-			title = "No agents detected",
-			text = "Sign in to a coding agent CLI you turned on in config.json (`enable`), or set a provider API key.",
-		})
-	end
+	-- src_card is always inserted above, so there is always at least one card.
+	local body = ui.node("col", { key = "sources", gap = "md" }, cards)
 
 	return {
 		-- The header stays put; the cards scroll when the pane is too short for them.
