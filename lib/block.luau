@@ -48,7 +48,7 @@ type CreditState = {
 type QuotaBlockState = {}
 type Window = { label: string, used_pct: number?, resets_at_ms: number?, resets_at_raw: string?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 return function(env: any)
-local agy_windows, clamp, claude_windows, credit_figures, credit_healthy, credit_state, credit_usable, cut_bytes, detected, format_countdown, format_pct_text, latest, now_epoch_ms = env.agy_windows, env.clamp, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_state, env.credit_usable, env.cut_bytes, env.detected, env.format_countdown, env.format_pct_text, env.latest, env.now_epoch_ms
+local agy_windows, clamp, claude_origin, claude_windows, credit_figures, credit_healthy, credit_state, credit_usable, cut_bytes, detected, format_countdown, format_pct_text, latest, now_epoch_ms = env.agy_windows, env.clamp, env.claude_origin, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_state, env.credit_usable, env.cut_bytes, env.detected, env.format_countdown, env.format_pct_text, env.latest, env.now_epoch_ms
 local order, pace_pct, polls, refresh_now, rt, shown_pct, sources, sub_expired_text, SUB_PROVIDERS, sub_state, toggle_display, widget_tone_for_pct = env.order, env.pace_pct, env.polls, env.refresh_now, env.rt, env.shown_pct, env.sources, env.sub_expired_text, env.SUB_PROVIDERS, env.sub_state, env.toggle_display, env.widget_tone_for_pct
 do -- === Quota Block ===
 -- Built from Tern's own kinds only (no stylesheet), laid out like its usage cards.
@@ -223,7 +223,7 @@ local function render_quota_block(cx: BlockCx): BlockView
 				elseif problem then (string.gsub(problem, "…$", "")) .. "; showing earlier numbers." .. (if hint then " " .. hint else "")
 				elseif rt.last_claude_err then "Last refresh failed; showing earlier numbers."
 				else nil
-			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, if c.wsl then "WSL" else nil))
+			table.insert(subs, quota_card("claude", "provider-anthropic", "Claude", claude_windows(c), c.observed_ms, note, now_ms, claude_origin(c)))
 		elseif c then
 			local title = if c.expired then "Login expired. Sign in to Claude Code and press Refresh." else "Couldn't fetch usage."
 			table.insert(subs, error_card("claude", "provider-anthropic", "Claude", title, rt.last_claude_msg))

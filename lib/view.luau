@@ -17,6 +17,7 @@ type ClaudeSample = {
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `claude` run inside WSL
+	app: boolean?, -- the numbers came from the `claude` bundled with the Claude desktop app
 }
 type AgyEntry = {
 	pool: string,
@@ -137,6 +138,11 @@ local WINDOW_MS: { [string]: number } = { ["5h"] = 5 * 3600 * 1000, ["7d"] = 7 *
 -- `blocking`: once exhausted it stops the whole source (Claude), unlike one spent pool among several (agy).
 -- `side`: shown as a row but never the headline while another window exists (Synthetic's Search 1h).
 
+-- Where the Claude numbers came from, for the tag: "WSL", "App" (the desktop app's CLI) or nil.
+local function claude_origin(c: ClaudeSample): string?
+	return if c.wsl then "WSL" elseif c.app then "App" else nil
+end
+
 local function claude_windows(c: ClaudeSample): { Window }
 	local out: { Window } = {}
 	if c.five_hour then
@@ -234,7 +240,7 @@ local function head_row(name: string, logo: string?): WidgetCardRow
 	return { label = name, text = " ", tone = if logo then "head logo-" .. logo else "head" }
 end
 
--- `tag` marks where the numbers came from ("WSL"), after the name.
+-- `tag` marks where the numbers came from ("WSL", "App"), after the name.
 local function window_rows(source: string, windows: { Window }, now_ms: number, logo: string?, tag: string?): { WidgetCardRow }
 	local rows: { WidgetCardRow } = { head_row(if tag then source .. " · " .. tag else source, logo or string.lower(source)) }
 	for _, w in ipairs(windows) do
@@ -258,7 +264,7 @@ local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, to
 	if not c.ok then
 		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
 	end
-	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, if c.wsl then "WSL" else nil)
+	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, claude_origin(c))
 	if c.expired then
 		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
 	elseif problem then
@@ -911,7 +917,7 @@ local sources: {
 	api_logo: (p: CreditProvider?) -> boolean,
 } = {
 	list = {
-		{ id = "claude", name = "Claude", logo = "claude", does = "Runs `claude -p /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no claude). The plugin sends nothing itself." },
+		{ id = "claude", name = "Claude", logo = "claude", does = "Runs `claude -p /usage` every 5 min, plus `claude auth status` when a run shows no usage, and reads what they print (uses the Claude app's bundled CLI if none found; else WSL). Sends nothing itself." },
 		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
 		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login)." },
 		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Runs `gh api /copilot_internal/user` every 5 min and reads its output (in WSL through wsl.exe when Windows has no gh). The plugin sends nothing itself." },
@@ -1059,7 +1065,8 @@ do
 				elseif problem then
 					return problem, problem_tone or "warn"
 				end
-				return "Connected", "ok"
+				local origin = claude_origin(c)
+				return if origin then "Connected · " .. origin else "Connected", "ok"
 			elseif c then
 				return if c.expired then "Login expired" else "Unavailable", "warn"
 			elseif problem then
@@ -1344,7 +1351,7 @@ local function render_agents(): WidgetView?
 		elseif c and c.ok and claude_problem then
 			note, note_tone = "Refresh failed", "warn"
 		end
-		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, note = note, note_tone = note_tone, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok and c.wsl then "WSL" else nil })
+		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, note = note, note_tone = note_tone, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok then claude_origin(c) else nil })
 	end
 
 	local a = latest.agy
@@ -1693,7 +1700,7 @@ end
 
 env.on_samples = record_history
 
-env.agy_windows, env.any_detected, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_usable, env.format_pct_text, env.history, env.order, env.pace_pct, env.PIN_API_KEY, env.PIN_SUB_KEY = agy_windows, any_detected, claude_windows, credit_figures, credit_healthy, credit_usable, format_pct_text, history, order, pace_pct, PIN_API_KEY, PIN_SUB_KEY
+env.agy_windows, env.any_detected, env.claude_origin, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_usable, env.format_pct_text, env.history, env.order, env.pace_pct, env.PIN_API_KEY, env.PIN_SUB_KEY = agy_windows, any_detected, claude_origin, claude_windows, credit_figures, credit_healthy, credit_usable, format_pct_text, history, order, pace_pct, PIN_API_KEY, PIN_SUB_KEY
 env.read_pin, env.render_agents, env.render_agy, env.render_claude, env.render_credit, env.render_sub, env.save_history, env.set_pin, env.shown_api, env.shown_pct, env.shown_sub, env.sources = read_pin, render_agents, render_agy, render_claude, render_credit, render_sub, save_history, set_pin, shown_api, shown_pct, shown_sub, sources
 env.sub_expired_text = sub_expired_text
 end

@@ -158,11 +158,11 @@ end
 -- default on, Off is kv `wsl_off`, `wsl_root` is then nil too, and `wsl_configured` keeps the root to turn it on again.
 -- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a known CLI or login file
 -- (wsl_discover, only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
-type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_nosub_runs: number, claude_in_flight: boolean, claude_parked: boolean, claude_wsl: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
+type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_nosub_runs: number, claude_in_flight: boolean, claude_parked: boolean, claude_app_skip: boolean, claude_wsl: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
 -- Mutable chunk-scope state lives in this one table (a main chunk may hold only 200 register locals); a field the type marks optional starts nil.
 -- rt.wsl_cfg_distro: the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
 -- rt.wsl_note: why the last Turn on found nothing (shown on the row; memory only)
-local rt: RtState = { claude_in_flight = false, claude_parked = false, claude_wsl = false, agy_in_flight = false, unloaded = false, claude_delay_ms = 0, claude_nosub_runs = 0, last_manual_ms = 0, display_mode = "used", quota_blocks = {}, credit_providers = {}, credit_by_id = {} } -- claude_delay_ms and display_mode are set again where they used to be declared
+local rt: RtState = { claude_in_flight = false, claude_parked = false, claude_app_skip = false, claude_wsl = false, agy_in_flight = false, unloaded = false, claude_delay_ms = 0, claude_nosub_runs = 0, last_manual_ms = 0, display_mode = "used", quota_blocks = {}, credit_providers = {}, credit_by_id = {} } -- claude_delay_ms and display_mode are set again where they used to be declared
 local WSL_OFF_KV = "wsl_off"
 local WSL_FOUND_KV = "wsl_found" -- { distro, home } found by Turn on, used only without a `wsl` key in config.json
 -- `gate.pending.id` of a waiting "turn on" (not a source id shape, so no source can share it).
@@ -333,6 +333,7 @@ type ClaudeSample = {
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `claude` run inside WSL
+	app: boolean?, -- the numbers came from the `claude` bundled with the Claude desktop app
 }
 
 type AgyEntry = {

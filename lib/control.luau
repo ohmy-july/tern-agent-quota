@@ -33,6 +33,9 @@ local function refresh_now()
 		for _, link in pairs(links.by_path) do
 			link.at = 0
 		end
+		-- Before detection, so a poll it starts already tries the app's CLI again; the park is lifted after it,
+		-- so the poll below runs as a manual one (no backoff).
+		rt.claude_app_skip = false
 		detect_once()
 		rt.claude_parked = false
 		rt.claude_nosub_runs = 0
@@ -138,6 +141,7 @@ sources.act = function(row: string, act: string): boolean
 		local c = latest.claude
 		local claude_wsl = (c ~= nil and c.wsl == true) or rt.claude_wsl
 		rt.claude_wsl = false
+		rt.claude_app_skip = false
 		if claude_wsl then
 			rt.claude_parked = false
 			rt.claude_nosub_runs = 0

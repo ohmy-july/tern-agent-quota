@@ -661,7 +661,8 @@ local function find_bin(name: string): string?
 	return nil
 end
 
--- Claude desktop app's bundled `claude` CLI (newest `d.d.d` version folder), cached like `find_bin`.
+-- Claude desktop app's bundled `claude` CLI (newest `d.d.d` version folder that has the binary), cached like `find_bin`
+-- (a hit is looked for again after 10 minutes, so a newer version folder is picked up).
 local function claude_app_bin(): string?
 	local spec = PLATFORM.claude_app
 	if not spec then
@@ -670,10 +671,12 @@ local function claude_app_bin(): string?
 	local now_ms = now_epoch_ms()
 	local cache_key = "claude-app"
 	local hit = bin_cache[cache_key]
-	if hit and hit.path and path_exists(hit.path) then
-		return hit.path
-	elseif hit and not hit.path and now_ms - hit.at < 600 * 1000 then
-		return nil
+	if hit and now_ms - hit.at < 600 * 1000 then
+		if not hit.path then
+			return nil
+		elseif path_exists(hit.path) then
+			return hit.path
+		end
 	end
 	local base = if spec.env then env_nonempty(spec.env) else home_dir()
 	if not base then
@@ -714,15 +717,17 @@ local function claude_app_bin(): string?
 		end
 		return x.name < y.name
 	end)
-	local ver_dir = native_path(root .. "/" .. versions[1].name)
-	local ok_h, hashes = pcall(tern.fs.list, ver_dir)
-	if ok_h and type(hashes) == "table" then
-		for _, h in ipairs(hashes) do
-			if type(h) == "string" and h ~= "." and h ~= ".." then
-				local p = native_path(ver_dir .. "/" .. h .. spec.bin)
-				if path_exists(p) then
-					bin_cache[cache_key] = { path = p, at = now_ms }
-					return p
+	for _, version in ipairs(versions) do
+		local ver_dir = native_path(root .. "/" .. version.name)
+		local ok_h, hashes = pcall(tern.fs.list, ver_dir)
+		if ok_h and type(hashes) == "table" then
+			for _, h in ipairs(hashes) do
+				if type(h) == "string" and h ~= "." and h ~= ".." then
+					local p = native_path(ver_dir .. "/" .. h .. spec.bin)
+					if path_exists(p) then
+						bin_cache[cache_key] = { path = p, at = now_ms }
+						return p
+					end
 				end
 			end
 		end
@@ -731,32 +736,39 @@ local function claude_app_bin(): string?
 	return nil
 end
 
--- What runs `name` for source `id`: the local binary (for `claude`, also the Claude desktop app's bundled CLI), else (WSL fallback on) the one in WSL. Second value: it is the WSL one.
-function wslcli.cmd(name: string, id: string, args: { string }, extra_env: { string }?): ({ string }?, boolean)
-	local bin = find_bin(name) or (if name == "claude" then claude_app_bin() else nil)
+-- What runs `name` for source `id`: the local binary (for `claude`, also the Claude desktop app's bundled CLI), else (WSL fallback on) the one in WSL.
+-- Second value: it is the WSL one. Third: it is the desktop app's bundled CLI. For `claude`, once the app's CLI has answered "logged out"
+-- (`rt.claude_app_skip`), the WSL one is preferred over the app's when it exists.
+function wslcli.cmd(name: string, id: string, args: { string }, extra_env: { string }?): ({ string }?, boolean, boolean)
+	local bin = find_bin(name)
+	local from_app = false
+	if not bin and name == "claude" and not (rt.claude_app_skip and wslcli.bin(name, id) ~= nil) then
+		bin = claude_app_bin()
+		from_app = bin ~= nil
+	end
 	if bin then
 		local argv = { bin }
 		for _, arg in ipairs(args) do
 			table.insert(argv, arg)
 		end
-		return argv, false
+		return argv, false, from_app
 	end
 	local linux_bin = wslcli.bin(name, id)
 	if linux_bin then
-		return wslcli.argv(linux_bin, args, id, extra_env), true
+		return wslcli.argv(linux_bin, args, id, extra_env), true, false
 	end
-	return nil, false
+	return nil, false, false
 end
 
-function wslcli.claude(): ({ string }?, boolean)
+function wslcli.claude(): ({ string }?, boolean, boolean)
 	return wslcli.cmd("claude", "claude", CLAUDE_ARGS, { "TZ=UTC" })
 end
 
-function wslcli.claude_auth(): ({ string }?, boolean)
+function wslcli.claude_auth(): ({ string }?, boolean, boolean)
 	return wslcli.cmd("claude", "claude", CLAUDE_AUTH_ARGS)
 end
 
-function wslcli.copilot(): ({ string }?, boolean)
+function wslcli.copilot(): ({ string }?, boolean, boolean)
 	return wslcli.cmd("gh", "copilot", COPILOT_ARGS)
 end
 
@@ -785,12 +797,32 @@ local function poll_claude(manual: boolean?)
 	if not gate.enabled("claude") then
 		return
 	end
-	local argv, from_wsl = wslcli.claude()
+	local argv, from_wsl, from_app = wslcli.claude()
 	if not argv then
 		return
 	end
 
-	local function claude_fail(err_key: string, msg: string)
+	-- Where a run came from, appended to the failure text.
+	local function origin_of(app: boolean, wsl: boolean): string
+		return if app then " (Claude app's CLI)" elseif wsl then " (WSL)" else ""
+	end
+	local origin = origin_of(from_app, from_wsl)
+
+	-- A logout answer from the desktop app's CLI: with claude in WSL available, switch to it (until Refresh) instead of parking.
+	local function expired_or_try_wsl(answered_by_app: boolean, run_origin: string, err_key: string, msg: string)
+		if answered_by_app and not rt.claude_app_skip and wslcli.bin("claude", "claude") ~= nil then
+			rt.claude_app_skip = true
+			rt.claude_nosub_runs = 0
+			rt.claude_in_flight = false
+			tern.log.info("agent-quota: claude desktop app CLI not logged in; trying claude in WSL")
+			poll_claude(manual)
+			return
+		end
+		claude_expired(err_key, msg .. run_origin)
+	end
+
+	local function claude_fail(err_key: string, msg: string, run_origin: string)
+		msg ..= run_origin
 		local had = rt.last_claude_err
 		set_claude_error(err_key, msg)
 		local next_delay = if manual
@@ -808,22 +840,26 @@ local function poll_claude(manual: boolean?)
 		end
 	end
 
-	local function claude_nosub_or_fail()
+	local function claude_nosub_or_fail(run_origin: string)
 		rt.claude_nosub_runs += 1
 		if rt.claude_nosub_runs >= 3 then
-			park_claude("no_sub", "usage is only available for a Claude subscription login; parked until Refresh", false)
+			park_claude("no_sub", "usage is only available for a Claude subscription login; parked until Refresh" .. run_origin, false)
 			return
 		end
-		claude_fail("parse", "could not parse usage from claude output")
+		claude_fail("parse", "could not parse usage from claude output", run_origin)
 	end
 
 	-- Tells a logout apart from a non-subscription login; only `loggedIn` and `authMethod` are read.
 	local function check_claude_auth()
-		local auth_argv, auth_from_wsl = wslcli.claude_auth()
-		if not auth_argv then
-			claude_nosub_or_fail()
+		if not gate.enabled("claude") then
 			return
 		end
+		local auth_argv, auth_from_wsl, auth_from_app = wslcli.claude_auth()
+		if not auth_argv then
+			claude_nosub_or_fail(origin)
+			return
+		end
+		local auth_origin = origin_of(auth_from_app, auth_from_wsl)
 		rt.claude_in_flight = true
 		local auth_ok = pcall(tern.process.run, auth_argv, { timeout_ms = CLAUDE_AUTH_TIMEOUT_MS, cwd = home_dir() }, function(auth_res)
 			rt.claude_in_flight = false
@@ -845,19 +881,19 @@ local function poll_claude(manual: boolean?)
 				if type(info) == "table" then
 					local logged_in, auth_method = info.loggedIn, info.authMethod
 					if logged_in == false then
-						claude_expired("auth", "Claude Code not logged in")
+						expired_or_try_wsl(auth_from_app, auth_origin, "auth", "Claude Code not logged in")
 						return
 					elseif logged_in == true and type(auth_method) == "string" and auth_method ~= "claude.ai" then
-						park_claude("no_sub", "usage is only available for a Claude subscription login; parked until Refresh", false)
+						park_claude("no_sub", "usage is only available for a Claude subscription login; parked until Refresh" .. auth_origin, false)
 						return
 					end
 				end
 			end
-			claude_nosub_or_fail()
+			claude_nosub_or_fail(auth_origin)
 		end)
 		if not auth_ok then
 			rt.claude_in_flight = false
-			claude_nosub_or_fail()
+			claude_nosub_or_fail(auth_origin)
 		end
 	end
 
@@ -881,7 +917,7 @@ local function poll_claude(manual: boolean?)
 		local cb_now = now_epoch_ms()
 		if res.timed_out then
 			rt.claude_nosub_runs = 0
-			claude_fail("timeout", string.format("claude timed out after %d s", CLAUDE_TIMEOUT_MS // 1000))
+			claude_fail("timeout", string.format("claude timed out after %d s", CLAUDE_TIMEOUT_MS // 1000), origin)
 			return
 		end
 		if res.status == 0 then
@@ -901,6 +937,7 @@ local function poll_claude(manual: boolean?)
 					scoped = scoped,
 					observed_ms = cb_now,
 					wsl = if from_wsl then true else nil,
+					app = if from_app then true else nil,
 				}
 				pcall(function()
 					tern.kv.set(CLAUDE_KV_KEY, tern.json.encode(latest.claude))
@@ -910,7 +947,7 @@ local function poll_claude(manual: boolean?)
 				return
 			end
 			if is_claude_auth_error(res.stdout, res.stderr) then
-				claude_expired("auth", "Claude Code not logged in")
+				expired_or_try_wsl(from_app, origin, "auth", "Claude Code not logged in")
 				return
 			end
 			if trim(stdout) ~= "" and not has_claude_sub_line(stdout) then
@@ -918,20 +955,20 @@ local function poll_claude(manual: boolean?)
 				return
 			end
 			rt.claude_nosub_runs = 0
-			claude_fail("parse", "could not parse usage from claude output")
+			claude_fail("parse", "could not parse usage from claude output", origin)
 			return
 		end
 		if is_claude_auth_error(res.stdout, res.stderr) then
-			claude_expired("auth", "Claude Code not logged in (exit " .. tostring(res.status) .. ")")
+			expired_or_try_wsl(from_app, origin, "auth", "Claude Code not logged in (exit " .. tostring(res.status) .. ")")
 			return
 		end
 		rt.claude_nosub_runs = 0
-		claude_fail("exit_" .. tostring(res.status), "claude failed (exit " .. tostring(res.status) .. ")")
+		claude_fail("exit_" .. tostring(res.status), "claude failed (exit " .. tostring(res.status) .. ")", origin)
 	end)
 	if not ok then
 		rt.claude_in_flight = false
 		rt.claude_nosub_runs = 0
-		claude_fail("spawn", "claude did not start (" .. links.err_line(err) .. ")")
+		claude_fail("spawn", "claude did not start (" .. links.err_line(err) .. ")", origin)
 	end
 end
 
