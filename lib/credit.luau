@@ -664,7 +664,7 @@ local function load_config(fresh: boolean?): Config
 					if type(e) == "table" and type(e.id) == "string" then
 						table.insert(cfg.provider_ids, e.id)
 					end
-					local p, err = custom_provider(e)
+					local p, perr = custom_provider(e)
 					local eid: string? = if type(e) == "table" and type(e.id) == "string" then e.id else nil
 					local cid = if eid then string.lower(eid) else nil
 					if not p and cid and gate.new_ids[cid] then
@@ -687,7 +687,7 @@ local function load_config(fresh: boolean?): Config
 						seen[string.lower(p.id)] = true
 						table.insert(cfg.providers, p)
 					else
-						config_warn(err or "invalid provider entry")
+						config_warn(perr or "invalid provider entry")
 					end
 				end
 			end
