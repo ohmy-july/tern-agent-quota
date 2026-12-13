@@ -380,10 +380,10 @@ Also left out on purpose: **xAI** (its balance needs a management key and a team
 <details>
 <summary><b>Adding a built-in provider</b></summary>
 
-1. In `lib/credit.luau` (section *Credit providers (registry)*), write a parser `function(body: any): (CreditFields?, string?)` that returns `{ balance = …, total = …, used = …, status = …, limit = …, note = …, currency = … }` (at least `balance` or `used`; `currency` is `"CNY"` or nil for USD) or `nil, "what was missing"`.
+1. In `lib/credit.luau` (section *Credit providers (registry)*), write a parser `function(body: any): (CreditFields?, string?)` that returns `{ balance = …, total = …, used = …, status = …, limit = …, note = …, currency = … }` (at least `balance` or `used`; `currency` is `"CNY"` or nil for USD) or `nil, "what was missing"`. For a balance at a JSON path, `balance_parser(path, currency?, scale?, used_path?)` builds one.
 2. In `lib/credit.luau`, add an entry to `BUILTIN_PROVIDERS`: `id`, `name`, `icon` (a Tern icon name), `env`, `endpoints = { { url = …, parse = … } }` (later endpoints are tried on 401/403), `header`, `scheme`, `poll_ms`, and optionally `widget` (an id for a dedicated widget).
 
-Detection, polling, backoff, error de-duplication and rendering are shared. Lua allows 200 top-level locals per function, and each module (`lib/*.luau`) has its own (`lib/subs.luau` and `lib/view.luau` use the most, about 90 and 80), so put new code in the module of its area; if a module nears the limit, put the code in fields of existing tables. The modules never `require` each other: `host.luau` requires each one once and they share values through the table they are all called with. Only add providers whose balance endpoint is publicly documented.
+Detection, polling, backoff, error de-duplication and rendering are shared. Lua allows 200 top-level locals per function, and each module (`lib/*.luau`) has its own (`lib/subs.luau` and `lib/view.luau` use the most, about 85 and 80), so put new code in the module of its area; if a module nears the limit, put the code in fields of existing tables. The modules never `require` each other: `host.luau` requires each one once and they share values through the table they are all called with. Only add providers whose balance endpoint is publicly documented.
 
 </details>
 
