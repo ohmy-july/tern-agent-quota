@@ -329,6 +329,7 @@ type ClaudeSample = {
 }
 
 type AgyEntry = {
+	pool: string,
 	window: string,
 	pool_label: string,
 	window_label: string,
@@ -342,6 +343,7 @@ type AgyEntry = {
 type AgySample = {
 	ok: boolean,
 	entries: { AgyEntry },
+	by_key: { [string]: AgyEntry }, -- `<pool>_<window>`; with `pool`, read from kv.json by tools outside the plugin
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }

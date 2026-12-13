@@ -10,6 +10,7 @@ type ScopedWindow = {
 	window: ClaudeWindow,
 }
 type AgyEntry = {
+	pool: string,
 	window: string,
 	pool_label: string,
 	window_label: string,
@@ -22,6 +23,7 @@ type AgyEntry = {
 type AgySample = {
 	ok: boolean,
 	entries: { AgyEntry },
+	by_key: { [string]: AgyEntry }, -- `<pool>_<window>`; with `pool`, read from kv.json by tools outside the plugin
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
@@ -363,6 +365,7 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 
 				local resets_at_raw = if reset_raw ~= "" then reset_raw else nil
 				local entry: AgyEntry = {
+					pool = pool_id,
 					window = win_id,
 					pool_label = pool_label,
 					window_label = win_label,
@@ -402,6 +405,7 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 	return {
 		ok = true,
 		entries = ordered,
+		by_key = by_key,
 		observed_ms = observed_ms,
 	}
 end
@@ -1000,7 +1004,7 @@ local function poll_agy()
 		clear_agy_error()
 		parsed.wsl = if from_wsl then true else nil
 		latest.agy = parsed
-		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, observed_ms = parsed.observed_ms, wsl = parsed.wsl })
+		polls.note("agy", AGY_POLL_MS, { ok = true, entries = parsed.entries, by_key = parsed.by_key, observed_ms = parsed.observed_ms, wsl = parsed.wsl })
 		refresh_ui()
 	end)
 
