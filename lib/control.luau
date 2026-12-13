@@ -1,10 +1,10 @@
 --!strict
--- aq_control.luau: user actions, refresh, detection and WSL fallback control; part of the host half, required once by host.luau.
+-- lib/control.luau: user actions, refresh, detection and WSL fallback control; part of the host half, required once by host.luau.
 return function(env: any)
-local bin_cache, cancel_timer, CLAUDE_KEYCHAIN_SERVICE, CLAUDE_KV_KEY, CLAUDE_POLL_MS, codex_proc, command_runs, command_values, config_warn, credit_state, detect_credit_providers, detect_subs = env.bin_cache, env.cancel_timer, env.CLAUDE_KEYCHAIN_SERVICE, env.CLAUDE_KV_KEY, env.CLAUDE_POLL_MS, env.codex_proc, env.command_runs, env.command_values, env.config_warn, env.credit_state, env.detect_credit_providers, env.detect_subs
-local detected, DISPLAY_KV_KEY, expire_key_runs, find_bin, gate, history, home_dir, KEYCHAIN_TIMEOUT_MS, kv_set, latest, links, load_config = env.detected, env.DISPLAY_KV_KEY, env.expire_key_runs, env.find_bin, env.gate, env.history, env.home_dir, env.KEYCHAIN_TIMEOUT_MS, env.kv_set, env.latest, env.links, env.load_config
-local login_file, MANUAL_REFRESH_MIN_MS, now_epoch_ms, PIN_API_KEY, PIN_SUB_KEY, PLATFORM, poll_agy, poll_claude, poll_credit, poll_sub, polls, read_pin = env.login_file, env.MANUAL_REFRESH_MIN_MS, env.now_epoch_ms, env.PIN_API_KEY, env.PIN_SUB_KEY, env.PLATFORM, env.poll_agy, env.poll_claude, env.poll_credit, env.poll_sub, env.polls, env.read_pin
-local refresh_ui, restore_claude, rt, save_history, schedule_agy, set_sub_present, sources, stop_child, SUB_POLL_MS, SUB_PROVIDERS, sub_state, subs_cfg = env.refresh_ui, env.restore_claude, env.rt, env.save_history, env.schedule_agy, env.set_sub_present, env.sources, env.stop_child, env.SUB_POLL_MS, env.SUB_PROVIDERS, env.sub_state, env.subs_cfg
+local bin_cache, cancel_timer, CLAUDE_KV_KEY, CLAUDE_POLL_MS, codex_proc, command_runs, command_values, config_warn, credit_state, detect_credit_providers, detect_subs = env.bin_cache, env.cancel_timer, env.CLAUDE_KV_KEY, env.CLAUDE_POLL_MS, env.codex_proc, env.command_runs, env.command_values, env.config_warn, env.credit_state, env.detect_credit_providers, env.detect_subs
+local detected, DISPLAY_KV_KEY, expire_key_runs, gate, history, kv_set, latest, links, load_config, MANUAL_REFRESH_MIN_MS, now_epoch_ms = env.detected, env.DISPLAY_KV_KEY, env.expire_key_runs, env.gate, env.history, env.kv_set, env.latest, env.links, env.load_config, env.MANUAL_REFRESH_MIN_MS, env.now_epoch_ms
+local PIN_API_KEY, PIN_SUB_KEY, PLATFORM, poll_agy, poll_claude, poll_credit, poll_sub, polls, read_pin, refresh_ui, restore_claude = env.PIN_API_KEY, env.PIN_SUB_KEY, env.PLATFORM, env.poll_agy, env.poll_claude, env.poll_credit, env.poll_sub, env.polls, env.read_pin, env.refresh_ui, env.restore_claude
+local rt, save_history, schedule_agy, set_sub_present, sources, stop_child, SUB_POLL_MS, SUB_PROVIDERS, sub_state, subs_cfg = env.rt, env.save_history, env.schedule_agy, env.set_sub_present, env.sources, env.stop_child, env.SUB_POLL_MS, env.SUB_PROVIDERS, env.sub_state, env.subs_cfg
 local wsl_apply, wsl_discover, WSL_FOUND_KV, WSL_OFF_KV, WSL_PENDING_ID, wslcli = env.wsl_apply, env.wsl_discover, env.WSL_FOUND_KV, env.WSL_OFF_KV, env.WSL_PENDING_ID, env.wslcli
 -- === Actions ===
 
@@ -22,25 +22,21 @@ end
 local detect_once: () -> ()
 
 -- Looks for newly installed or signed-in sources, then polls every detected source now. Sources backing off
--- after a rate limit or outage are left alone, except Claude: it waits only while rate limited (the card says until
--- when); a Keychain failure, an expired login, no answer or a server error is asked again now.
+-- after a rate limit or outage are left alone, except Claude and agy which are polled directly.
 local function refresh_now()
 	local now_ms = now_epoch_ms()
 	if now_ms - rt.last_manual_ms >= MANUAL_REFRESH_MIN_MS then
 		rt.last_manual_ms = now_ms
 		expire_key_runs()
-		-- Refresh asks Copilot again with the GitHub CLI's token even after a "no Copilot" answer.
-		kv_set(subs_cfg.gh_none_key, nil)
-		subs_cfg.gh_block = nil
 		table.clear(bin_cache)
 		-- Symlinks are resolved again in the background; the known answers are used meanwhile.
 		for _, link in pairs(links.by_path) do
 			link.at = 0
 		end
 		detect_once()
-		if not (rt.last_claude_err == "http_429" and polls.wait("claude") > 0) then
-			poll_claude(false, true)
-		end
+		rt.claude_parked = false
+		rt.claude_nosub_runs = 0
+		poll_claude(true)
 		poll_agy()
 		for _, p in ipairs(rt.credit_providers) do
 			local st = credit_state[p.id]
@@ -89,14 +85,13 @@ sources.act = function(row: string, act: string): boolean
 		polls.drop(id)
 		polls.drop("run:" .. id)
 		if id == "claude" then
+			rt.claude_parked = false
+			rt.claude_nosub_runs = 0
 			kv_set(CLAUDE_KV_KEY, nil)
 			latest.claude = nil
 		elseif id == "codex" and codex_proc.child then
 			stop_child(codex_proc.child)
 			codex_proc.child = nil
-		elseif id == "copilot" then
-			kv_set(subs_cfg.gh_none_key, nil)
-			subs_cfg.gh_block = nil
 		end
 		-- An API credit provider: its pick, saved balance and key_command result.
 		for _, cp in ipairs(rt.credit_providers) do
@@ -124,7 +119,7 @@ sources.act = function(row: string, act: string): boolean
 		end)
 	end
 	-- WSL fallback Off: `wsl_root` goes nil at once (no WSL path is built from here on), the numbers that came from
-	-- there are dropped and work in flight is ignored (see fetch_claude_usage; a dropped source state ends its calls).
+	-- there are dropped and work in flight is ignored (see poll_claude; a dropped source state ends its calls).
 	-- Returns true when Claude's numbers came from WSL (and were dropped).
 	local function wsl_turn_off(): boolean
 		-- `wsl_off` only matters with a `wsl` key; the found home is forgotten either way.
@@ -141,8 +136,11 @@ sources.act = function(row: string, act: string): boolean
 		end
 		local dropped_history = false
 		local c = latest.claude
-		local claude_wsl = c ~= nil and c.wsl == true
+		local claude_wsl = (c ~= nil and c.wsl == true) or rt.claude_wsl
+		rt.claude_wsl = false
 		if claude_wsl then
+			rt.claude_parked = false
+			rt.claude_nosub_runs = 0
 			latest.claude = nil
 			rt.last_claude_err = nil
 			kv_set(CLAUDE_KV_KEY, nil)
@@ -262,6 +260,10 @@ sources.act = function(row: string, act: string): boolean
 				return true
 			end
 			save_clicks(id, true)
+			if id == "claude" then
+				rt.claude_parked = false
+				rt.claude_nosub_runs = 0
+			end
 			-- The list stays open, so the new source's "Checking…" and its outcome show where it was connected.
 			gate.managing = true
 			tern.log.info("agent-quota: " .. id .. " connected")
@@ -287,7 +289,7 @@ local function set_detected(name: string, found: boolean)
 	if detected[name] == found then
 		-- Still found, but nothing armed and nothing on its way (an ask refused at the gate, or an error before its
 		-- timer was set): the chain starts again at its saved due time.
-		if found and name == "claude" and rt.claude_timer == nil and not rt.claude_in_flight then
+		if found and name == "claude" and rt.claude_timer == nil and not rt.claude_in_flight and not rt.claude_parked then
 			local wait = polls.wait(name)
 			if wait > 0 then
 				rt.claude_timer = tern.timer(wait, function()
@@ -317,6 +319,8 @@ local function set_detected(name: string, found: boolean)
 		local wait, saved = polls.wait(name)
 		if name == "claude" then
 			rt.claude_delay_ms = CLAUDE_POLL_MS
+			rt.claude_nosub_runs = 0
+			rt.claude_parked = false
 			if wait > 0 then
 				cancel_timer(rt.claude_timer)
 				rt.claude_timer = tern.timer(wait, function()
@@ -325,10 +329,6 @@ local function set_detected(name: string, found: boolean)
 						poll_claude()
 					end
 				end)
-				-- Nothing to show while the saved wait runs: a missing or expired login is known without a request.
-				if latest.claude == nil then
-					poll_claude(true)
-				end
 			else
 				poll_claude()
 			end
@@ -355,6 +355,8 @@ local function set_detected(name: string, found: boolean)
 		if name == "claude" then
 			cancel_timer(rt.claude_timer)
 			rt.claude_timer = nil
+			rt.claude_parked = false
+			rt.claude_nosub_runs = 0
 			rt.last_claude_err = nil
 			latest.claude = nil
 		else
@@ -367,15 +369,8 @@ local function set_detected(name: string, found: boolean)
 	refresh_ui()
 end
 
--- Claude Code's login file: the Windows one; with a `wsl` setting and none there, the WSL home's (stat only).
-local function claude_creds_found(home: string?): boolean
-	local _, _, found = login_file(if home then { home .. PLATFORM.claude_creds_rel } else {}, PLATFORM.claude_creds_rel, "claude")
-	return found
-end
-
 -- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass), and `realpath` for a
--- refused one that exists (read_file_safe). For an enabled Claude, `security` (no -w, no secret) runs only if its
--- credentials file and binary are both absent. While a symlinked config.json is still being resolved the pass does
+-- refused one that exists (read_file_safe). While a symlinked config.json is still being resolved the pass does
 -- nothing (links.settle runs it again), so no source is dropped meanwhile.
 detect_once = function()
 	if rt.unloaded then
@@ -425,35 +420,21 @@ detect_once = function()
 		end
 	end
 
-	local home = home_dir()
-	local claude_login = claude_creds_found(home)
+	local claude_found = wslcli.claude() ~= nil
 	if not on.claude then
-		-- No Keychain lookup, no polling, and no numbers kept; the login file is only stat'ed, for the Sources list.
 		set_detected("claude", false)
 		latest.claude = nil
 		rt.last_claude_err = nil
 		if not broken then
 			kv_set(CLAUDE_KV_KEY, nil)
 		end
-	elseif claude_login or find_bin("claude") then
-		set_detected("claude", true)
-	elseif not PLATFORM.keychain then
-		set_detected("claude", false)
 	else
-		local argv = { "security", "find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE }
-		local ok = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
-			if not rt.unloaded then
-				set_detected("claude", res.status == 0 and gate.enabled("claude"))
-			end
-		end)
-		if not ok then
-			set_detected("claude", false)
-		end
+		set_detected("claude", claude_found)
 	end
 
 	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
 	local found: { [string]: boolean } = {}
-	found.claude = claude_login or find_bin("claude") ~= nil
+	found.claude = claude_found
 	found.agy = wslcli.agy() ~= nil
 	for _, p in ipairs(SUB_PROVIDERS) do
 		if p.detect then
@@ -465,19 +446,12 @@ detect_once = function()
 end
 
 -- The last `realpath` lookup landed with a new answer (read_file_safe): one detection pass reads config.json, the
--- shell and key files again, and restarts the asks that waited for a login file at their due time (set_detected,
--- set_sub_present). A local-only Claude read that waited runs again too.
+-- shell and key files again, and restarts waiting sources at their due time (set_detected, set_sub_present).
 links.settle = function()
 	if rt.unloaded then
 		return
 	end
 	detect_once()
-	if links.claude_local then
-		links.claude_local = false
-		if latest.claude == nil then
-			poll_claude(true)
-		end
-	end
 end
 env.detect_once, env.refresh_now, env.toggle_display = detect_once, refresh_now, toggle_display
 end

@@ -1,5 +1,5 @@
 --!strict
--- aq_subs.luau: subscription provider registry and polling; part of the host half, required once by host.luau.
+-- lib/subs.luau: subscription provider registry and polling; part of the host half, required once by host.luau.
 type CreditFields = {
 	balance: number?, -- remaining, in `currency`
 	total: number?, -- purchased / limit the balance is part of
@@ -25,19 +25,18 @@ type CreditProvider = {
 	poll_ms: number,
 	widget: string?, -- id of its own widget, registered at load
 }
-type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
+type Window = { label: string, used_pct: number?, resets_at_ms: number?, resets_at_raw: string?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 return function(env: any)
 local BUILTIN_PROVIDERS, cancel_timer, clamp, command_runs, command_values, config_warn, credit_state, decode_json_safe, drop_credit, FETCH_TIMEOUT_MS, find_bin, find_key = env.BUILTIN_PROVIDERS, env.cancel_timer, env.clamp, env.command_runs, env.command_values, env.config_warn, env.credit_state, env.decode_json_safe, env.drop_credit, env.FETCH_TIMEOUT_MS, env.find_bin, env.find_key
-local gate, home_dir, KEYCHAIN_TIMEOUT_MS, kv_api_key, kv_get, kv_set, load_config, login_file, lookup, name_set, now_epoch_ms, num = env.gate, env.home_dir, env.KEYCHAIN_TIMEOUT_MS, env.kv_api_key, env.kv_get, env.kv_set, env.load_config, env.login_file, env.lookup, env.name_set, env.now_epoch_ms, env.num
-local parse_iso_ms, path_exists, PLATFORM, polls, read_env_files, read_file_safe, refresh_quota_blocks, refresh_ui, rt, run_key_command, set_credit_key, trim = env.parse_iso_ms, env.path_exists, env.PLATFORM, env.polls, env.read_env_files, env.read_file_safe, env.refresh_quota_blocks, env.refresh_ui, env.rt, env.run_key_command, env.set_credit_key, env.trim
-local warn_once, wsl_apply, WSL_GH_HOSTS_REL, wsl_path, wslcli = env.warn_once, env.wsl_apply, env.WSL_GH_HOSTS_REL, env.wsl_path, env.wslcli
+local gate, home_dir, kv_api_key, kv_get, kv_set, load_config, lookup, name_set, now_epoch_ms, num = env.gate, env.home_dir, env.kv_api_key, env.kv_get, env.kv_set, env.load_config, env.lookup, env.name_set, env.now_epoch_ms, env.num
+local parse_iso_ms, path_exists, PLATFORM, polls, read_env_files, refresh_quota_blocks, refresh_ui, rt, run_key_command, set_credit_key, trim = env.parse_iso_ms, env.path_exists, env.PLATFORM, env.polls, env.read_env_files, env.refresh_quota_blocks, env.refresh_ui, env.rt, env.run_key_command, env.set_credit_key, env.trim
+local warn_once, wsl_apply, wsl_path, wslcli = env.warn_once, env.wsl_apply, env.wsl_path, env.wslcli
 -- === Subscription providers (registry) ===
 -- Coding-plan subscriptions beyond Claude and agy. Each entry: how it is found (cheap stat checks in `detect`,
--- or API key names in `env` resolved like the credit keys), and `fetch`, which asks the vendor once and answers
--- with a SubOutcome. Polling, backoff, the card section, the block card, the bar and the history are generic.
--- Credentials owned by other tools are only read: never written, never refreshed. An expired token shows
--- "Login expired" until that tool signs in again. Tokens go only to the vendor's fixed host, via tern.fetch
--- headers (never argv, log lines or card text).
+-- or API key names in `env` resolved like the credit keys), and `fetch`, which asks the vendor or its CLI once and
+-- answers with a SubOutcome. Polling, backoff, the card section, the block card, the bar and the history are generic.
+-- CLI sources (`codex`, `copilot`) run the vendor's CLI without reading its credentials. API keys go only to the
+-- vendor's fixed host, via tern.fetch headers (never argv, log lines or card text).
 
 local SUB_POLL_MS = 300 * 1000
 local SUB_BACKOFF_MAX_MS = 900 * 1000
@@ -46,13 +45,11 @@ local SUB_NONE_POLL_MS = 1800 * 1000
 
 -- `off`: sources not turned on (not in `enable`, in `disable`, or taken by a custom balance provider with the same
 -- id), set each detection pass. `seen`: sources that have answered with numbers on this machine (kv, survives
--- reloads). `gh_block`: why `gh auth token` gave nothing, in memory until Refresh, so it is not asked again.
-local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, gh_none_key: string, seen_key: string, gh_block: string? } = {
+-- reloads).
+local subs_cfg: { off: { [string]: boolean }, seen: { [string]: boolean }, seen_key: string } = {
 	off = {},
 	seen = {},
-	gh_none_key = "copilot_gh_none",
 	seen_key = "sub_seen",
-	gh_block = nil,
 }
 env.claude_seen = function()
 	if not subs_cfg.seen.claude then
@@ -61,9 +58,22 @@ env.claude_seen = function()
 	end
 end
 do
-	-- Keys of earlier versions: a remembered `disable` list and a failed gh Keychain read. Never read again.
+	-- Keys and entries of earlier versions: a remembered `disable` list, gh caches, and `gemini` state.
 	kv_set("disable_last", nil)
 	kv_set("copilot_gh_keychain_failed", nil)
+	kv_set("copilot_gh_none", nil)
+	polls.drop("gemini")
+	local hist_raw = kv_get("history")
+	if type(hist_raw) == "string" then
+		local hist = decode_json_safe(hist_raw)
+		if type(hist) == "table" and hist.gemini ~= nil then
+			hist.gemini = nil
+			local ok_enc, encoded = pcall(tern.json.encode, hist)
+			if ok_enc then
+				kv_set("history", encoded)
+			end
+		end
+	end
 	local v = kv_get(subs_cfg.seen_key)
 	if type(v) == "table" then
 		for id, flag in pairs(v) do
@@ -80,24 +90,22 @@ type SubSample = {
 	windows: { Window },
 	blocked: boolean?, -- the vendor reports that ordinary usage is not allowed right now
 	plan: string?,
-	wsl: boolean?, -- the login file came from the WSL home (`wsl` in config.json)
+	wsl: boolean?, -- the numbers came from a CLI run inside WSL
 	stale: boolean?, -- the last refresh failed; these are the earlier numbers
 	observed_ms: number,
 }
 
 -- kind: "ok" (windows), "none" (no subscription on this login: the section hides),
--- "expired" (sign in again), "error" (`err` is a short, secret-free reason; `transient` backs off), "pending" (a
--- symlinked login file is still being resolved: no outcome; links.settle asks again).
+-- "expired" (sign in again), "error" (`err` is a short, secret-free reason; `transient` backs off).
 type SubOutcome = {
 	kind: string,
 	windows: { Window }?,
 	blocked: boolean?,
 	plan: string?,
-	wsl: boolean?, -- the login file came from the WSL home
+	wsl: boolean?, -- the numbers came from a CLI run inside WSL
 	err: string?,
 	transient: boolean?,
 	soft: boolean?, -- a "none" that may be a passing failure: an error instead when the source has answered before
-	remember: string?, -- Copilot: the hosts.yml signature to remember with a "none" (see copilot_gh_token)
 }
 
 type SubProvider = {
@@ -110,7 +118,6 @@ type SubProvider = {
 	fetch: (key: string?, done: (SubOutcome) -> ()) -> (),
 	parse: (body: any) -> SubOutcome, -- the vendor's answer (decoded JSON) to an outcome
 	login_hint: string,
-	stale_ok: boolean?, -- keep showing the last good numbers while the login is expired
 }
 
 type SubState = {
@@ -418,100 +425,7 @@ local function fetch_codex(_key: string?, done: (SubOutcome) -> ())
 	end
 end
 
--- --- GitHub Copilot: api.github.com/copilot_internal/user with an existing GitHub login ---
-
-local COPILOT_USAGE_URL = "https://api.github.com/copilot_internal/user"
-
--- Copilot editor plugins: { "github.com" | "github.com:<client>": { oauth_token } }.
-local function copilot_editor_token(text: string): string?
-	local obj = decode_json_safe(text)
-	if type(obj) ~= "table" then
-		return nil
-	end
-	local keys: { string } = {}
-	for k in pairs(obj) do
-		if type(k) == "string" and (k == "github.com" or string.sub(k, 1, 11) == "github.com:") then
-			table.insert(keys, k)
-		end
-	end
-	table.sort(keys)
-	for _, k in ipairs(keys) do
-		local e = obj[k]
-		if type(e) == "table" and type(e.oauth_token) == "string" and e.oauth_token ~= "" then
-			return e.oauth_token
-		end
-	end
-	return nil
-end
-
--- GitHub CLI hosts.yml, github.com only: (user, oauth_token). Newer gh keeps the token in the Keychain.
--- Only keys directly under `github.com:` count (not `users.<name>.oauth_token`).
-local function gh_host(text: string): (string?, string?)
-	local in_github = false
-	local base: number? = nil
-	local user: string?, token: string? = nil, nil
-	for raw in string.gmatch(text, "[^\n]+") do
-		local line = string.gsub(raw, "\r$", "")
-		local t = trim(line)
-		local indent = #(string.match(line, "^(%s*)") or "")
-		if t ~= "" and string.sub(t, 1, 1) ~= "#" then
-			if indent == 0 then
-				in_github = t == "github.com:"
-				base = nil
-			elseif in_github and base == nil then
-				base = indent
-			end
-			if in_github and indent > 0 and indent == base then
-				local u = string.match(t, "^user:%s*(.-)%s*$")
-				if u then
-					u = string.gsub(u, "^[\"']", "")
-					u = string.gsub(u, "[\"']$", "")
-					if string.match(u, "^[%w%-_]+$") then
-						user = u
-					end
-				end
-				local tok = string.match(t, "^oauth_token:%s*(.-)%s*$")
-				if tok and token == nil then
-					tok = string.gsub(tok, "^[\"']", "")
-					tok = string.gsub(tok, "[\"']$", "")
-					if tok ~= "" then
-						token = tok
-					end
-				end
-			end
-		end
-	end
-	return user, token
-end
-
--- GitHub CLI hosts.yml candidates, best first (empty without a home).
-local function gh_hosts_paths(): { string }
-	local home = home_dir()
-	return if home then PLATFORM.gh_hosts(home) else {}
-end
-
--- The hosts.yml to read, and whether it is the WSL home's: the first Windows candidate that exists; with none of
--- them and a `wsl` setting, the WSL one if it exists; else the best Windows one.
-local function gh_hosts_path(): (string?, boolean)
-	local path, from_wsl = login_file(gh_hosts_paths(), WSL_GH_HOSTS_REL, "copilot")
-	return path, from_wsl
-end
-
--- The Copilot editor plugins' token files (apps.json, hosts.json) first, then the GitHub CLI's hosts.yml candidates.
-local function copilot_paths(): { string }
-	local home = home_dir()
-	if not home then
-		return {}
-	end
-	local out: { string } = {}
-	for _, rel in ipairs(PLATFORM.copilot_editor_rels) do
-		table.insert(out, home .. rel)
-	end
-	for _, p in ipairs(gh_hosts_paths()) do
-		table.insert(out, p)
-	end
-	return out
-end
+-- --- GitHub Copilot: `gh api /copilot_internal/user` ---
 
 local function copilot_window(label: string, snap: any, reset_ms: number?): Window?
 	if type(snap) ~= "table" or snap.unlimited == true then
@@ -563,325 +477,82 @@ local function parse_copilot(body: any): SubOutcome
 	return { kind = "ok", windows = windows, plan = if type(body.copilot_plan) == "string" then body.copilot_plan else nil }
 end
 
--- The Copilot editor plugins' token (apps.json, then hosts.json), if any, and whether a read is pending.
-local function copilot_editor_file_token(): (string?, boolean)
-	if not gate.enabled("copilot") then
-		return nil, false
+local function copilot_gh_error(res: any): SubOutcome
+	if res.timed_out then
+		return { kind = "error", err = "gh api timed out", transient = true }
 	end
-	local paths = copilot_paths()
-	for i = 1, #PLATFORM.copilot_editor_rels do
-		if paths[i] then
-			local text, _, pending = read_file_safe(paths[i])
-			if pending then
-				return nil, true
-			end
-			local tok = if text then copilot_editor_token(text) else nil
-			if tok then
-				return tok, false
-			end
+	-- gh's own wording is matched, never shown or logged.
+	local text = string.lower((res.stderr or "") .. "\n" .. (res.stdout or ""))
+	if string.find(text, "http 401", 1, true) then
+		return { kind = "expired", err = "HTTP 401" }
+	end
+	if string.find(text, "not logged in", 1, true) or string.find(text, "gh auth login", 1, true) or string.find(text, "no oauth token", 1, true) then
+		return { kind = "expired", err = "GitHub CLI not logged in" }
+	end
+	if string.find(text, "http 404", 1, true) then
+		return { kind = "none", soft = true, err = "HTTP 404" }
+	end
+	if string.find(text, "http 403", 1, true) then
+		-- GitHub answers a rate limit with 403 too; that one is retried, not read as "no Copilot".
+		if string.find(text, "rate limit", 1, true) then
+			return { kind = "error", err = "HTTP 403 rate limit", transient = true }
 		end
+		return { kind = "none", soft = true, err = "HTTP 403" }
 	end
-	return nil, false
+	local status_s = string.match(text, "http (%d%d%d)")
+	if status_s and (status_s == "429" or string.sub(status_s, 1, 1) == "5") then
+		return { kind = "error", err = "HTTP " .. status_s, transient = true }
+	end
+	if
+		string.find(text, "dial tcp", 1, true)
+		or string.find(text, "no such host", 1, true)
+		or string.find(text, "connection refused", 1, true)
+		or string.find(text, "connection reset", 1, true)
+		or string.find(text, "i/o timeout", 1, true)
+		or string.find(text, "tls handshake timeout", 1, true)
+		or string.find(text, "network is unreachable", 1, true)
+		or string.find(text, "error connecting to", 1, true)
+		or string.find(text, "temporary failure", 1, true)
+	then
+		return { kind = "error", err = "gh api network error", transient = true }
+	end
+	if status_s then
+		return { kind = "error", err = "HTTP " .. status_s }
+	end
+	return { kind = "error", err = "gh api failed (status " .. tostring(res.status) .. ")" }
 end
 
--- What identifies the GitHub CLI login without its token: the user and the size and a checksum of hosts.yml
--- with any `oauth_token` line left out. Stored with a "no Copilot" answer, so the gh token is not read
--- (Keychain) or sent again until Refresh or a change to hosts.yml.
-local function gh_signature(text: string, user: string?): string
-	local sum, n = 0, 0
-	for raw in string.gmatch(text, "[^\n]+") do
-		if not string.find(raw, "oauth_token", 1, true) then
-			for i = 1, #raw do
-				sum = (sum * 31 + string.byte(raw, i)) % 2147483647
-			end
-			n += #raw + 1
-		end
-	end
-	return string.format("%s:%d:%d", user or "", n, sum)
-end
-
--- The GitHub CLI's token: hosts.yml, else what `gh auth token` prints (newer gh keeps it in the system keyring;
--- gh reads it there itself, so the plugin never touches gh's Keychain item). The output goes to the pipe only: never
--- logged, shown or stored. `done(token, signature, failed)`; no token when the remembered "no Copilot" signature
--- still matches. gh missing, not signed in, timed out or failing: no token, and gh is not asked again until Refresh.
--- `done`'s fourth argument is true for a token read from the WSL home's hosts.yml; that file is never followed by
--- `gh auth token` (that would be the Windows login, not the WSL one). The fifth is true while a symlinked hosts.yml
--- is still being resolved.
-local function copilot_gh_token(done: (string?, string?, string?, boolean?, boolean?) -> ())
-	if not gate.enabled("copilot") then
-		done(nil, nil)
-		return
-	end
-	local path, from_wsl = gh_hosts_path()
-	local yml: string?, pending = nil, false
-	if path then
-		local text, _, waits = read_file_safe(path)
-		yml, pending = text, waits
-	end
-	if pending then
-		done(nil, nil, nil, nil, true)
-		return
-	end
-	if not yml then
-		done(nil, nil)
-		return
-	end
-	local user, tok = gh_host(yml)
-	local sig = gh_signature(yml, user)
-	local remembered = kv_get(subs_cfg.gh_none_key)
-	if remembered == sig then
-		done(nil, nil)
-		return
-	end
-	if tok then
-		done(tok, sig, nil, from_wsl)
-		return
-	end
-	if not user or from_wsl then
-		done(nil, nil)
-		return
-	end
-	if subs_cfg.gh_block then
-		-- "not signed in" is no fallback at all; anything else is a failure that keeps the numbers.
-		done(nil, nil, if subs_cfg.gh_block == "not signed in" then nil else subs_cfg.gh_block)
-		return
-	end
-	local bin = find_bin("gh")
-	if not bin then
-		subs_cfg.gh_block = "not signed in"
-		done(nil, nil)
-		return
-	end
-	local argv = { bin, "auth", "token", "--hostname", "github.com" }
-	local ok = pcall(tern.process.run, argv, { timeout_ms = KEYCHAIN_TIMEOUT_MS }, function(res)
-		local raw = if res.status == 0 and not res.timed_out then trim(res.stdout) else ""
-		if raw ~= "" and not string.find(raw, "%s") then
-			done(raw, sig)
-			return
-		end
-		-- gh's own wording is matched, never shown or logged.
-		local err = string.lower(res.stderr or "")
-		if res.timed_out then
-			subs_cfg.gh_block = "gh auth token timed out"
-		elseif string.find(err, "no oauth token", 1, true) or string.find(err, "not logged in", 1, true) then
-			subs_cfg.gh_block = "not signed in"
-			done(nil, nil)
-			return
-		else
-			subs_cfg.gh_block = "gh auth token failed (status " .. tostring(res.status) .. ")"
-		end
-		done(nil, nil, subs_cfg.gh_block)
-	end)
-	if not ok then
-		subs_cfg.gh_block = "gh could not be started"
-		done(nil, nil, subs_cfg.gh_block)
-	end
-end
-
-local function ask_copilot(tok: string, done: (SubOutcome) -> ())
-	sub_fetch("copilot", COPILOT_USAGE_URL, {
-		headers = {
-			["Authorization"] = "token " .. tok,
-			["Accept"] = "application/json",
-			["Editor-Version"] = "vscode/1.96.2",
-			["Editor-Plugin-Version"] = "copilot-chat/0.26.7",
-			["User-Agent"] = "GitHubCopilotChat/0.26.7",
-			["X-Github-Api-Version"] = "2025-04-01",
-		},
-	}, function(out)
-		-- 403/404 usually mean the login has no Copilot; after earlier numbers they count as a failure.
-		if out.kind == "error" and (out.err == "HTTP 403" or out.err == "HTTP 404") then
-			done({ kind = "none", soft = true, err = out.err })
-		else
-			done(out)
-		end
-	end, parse_copilot)
-end
-
--- The editor plugin's token first; when it is missing or rejected (401), the GitHub CLI's.
 local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 	if not gate.enabled("copilot") then
 		done({ kind = "none" })
 		return
 	end
-	local function with_gh(fallback: SubOutcome)
-		copilot_gh_token(function(tok, sig, failed, from_wsl, pending)
-			if pending then
-				done({ kind = "pending" })
-				return
-			elseif failed and fallback.kind == "expired" then
-				-- The editor token was rejected: say so, whatever happened to the gh fallback.
-				done(fallback)
-				return
-			elseif failed then
-				-- Not "no Copilot": keep the numbers (an error), gh is not asked again until Refresh.
-				done({ kind = "error", err = "GitHub CLI: " .. failed })
-				return
-			elseif not tok then
-				done(fallback)
-				return
-			end
-			ask_copilot(tok, function(out)
-				if from_wsl then
-					out.wsl = true
-				end
-				if out.kind == "none" then
-					-- A "no Copilot" answer for gh is remembered (unless it is a soft one after earlier numbers)...
-					if not (out.soft and subs_cfg.seen.copilot) then
-						out.remember = sig
-					end
-					-- ...but after the editor token was rejected, the source still reports that expiry.
-					if fallback.kind == "expired" then
-						if out.remember then
-							kv_set(subs_cfg.gh_none_key, out.remember)
-						end
-						done(fallback)
-						return
-					end
-				end
-				done(out)
-			end)
-		end)
-	end
-	local editor, pending = copilot_editor_file_token()
-	if pending then
-		done({ kind = "pending" })
-		return
-	elseif not editor then
-		with_gh({ kind = "none" })
+	local argv, from_wsl = wslcli.copilot()
+	if not argv then
+		done({ kind = "none" })
 		return
 	end
-	ask_copilot(editor, function(out)
-		if out.kind == "expired" then
-			with_gh(out)
-		else
-			done(out)
-		end
-	end)
-end
-
--- --- Gemini CLI: Code Assist quota with the CLI's own OAuth token (~/.gemini/oauth_creds.json) ---
-
-local GEMINI_LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
-local GEMINI_QUOTA_URL = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota"
-
--- The OAuth file and whether it is the WSL home's: the Windows file if it exists; else, with a `wsl` setting, the WSL
--- one if it exists; else the Windows path (nil without a home).
-local function gemini_creds_path(): (string?, boolean)
-	local home = home_dir()
-	local path, from_wsl = login_file(if home then { home .. PLATFORM.gemini_creds_rel } else {}, PLATFORM.gemini_creds_rel, "gemini")
-	return path, from_wsl
-end
-
-local function parse_gemini(body: any): SubOutcome
-	if type(body) ~= "table" or type(body.buckets) ~= "table" then
-		return { kind = "none" }
-	end
-	-- One row per model: its tightest bucket.
-	local by_model: { [string]: { rem: number, reset: number? } } = {}
-	for _, b: any in ipairs(body.buckets) do
-		if type(b) == "table" and type(b.modelId) == "string" and b.modelId ~= "" then
-			local rem = num(b.remainingFraction)
-			if rem and rem >= 0 and rem <= 1 then
-				local cur = by_model[b.modelId]
-				if not cur or rem < cur.rem then
-					by_model[b.modelId] = { rem = rem, reset = time_ms(b.resetTime) }
-				end
-			end
-		end
-	end
-	local names: { string } = {}
-	for name in pairs(by_model) do
-		table.insert(names, name)
-	end
-	if #names == 0 then
-		return { kind = "none" }
-	end
-	table.sort(names)
-	local windows: { Window } = {}
-	for _, name in ipairs(names) do
-		local m = by_model[name]
-		table.insert(windows, pct_window(name, (1 - m.rem) * 100, m.reset, nil, nil))
-	end
-	return { kind = "ok", windows = windows }
-end
-
-local function fetch_gemini(_key: string?, finish: (SubOutcome) -> ())
-	if not gate.enabled("gemini") then
-		finish({ kind = "none" })
-		return
-	end
-	local path, from_wsl = gemini_creds_path()
-	local function done(out: SubOutcome)
+	local function finish(out: SubOutcome)
 		if from_wsl then
 			out.wsl = true
 		end
-		finish(out)
+		done(out)
 	end
-	local text: string?, pending = nil, false
-	if path then
-		local raw, _, waits = read_file_safe(path)
-		text, pending = raw, waits
-	end
-	if pending then
-		finish({ kind = "pending" })
-		return
-	end
-	local creds = if text then decode_json_safe(text) else nil
-	-- Decode errors are not passed on: their text could quote the file.
-	if type(creds) ~= "table" or type(creds.access_token) ~= "string" or creds.access_token == "" then
-		done({ kind = "expired", err = "no usable token in Gemini CLI credentials" })
-		return
-	end
-	local expiry = num(creds.expiry_date)
-	if expiry then
-		local expiry_s = if expiry >= 1e11 then expiry / 1000 else expiry
-		-- Gemini CLI renews its own token while it runs; the plugin never refreshes it.
-		if expiry_s <= os.time() + 60 then
-			done({ kind = "expired", err = "Gemini CLI token expired (renews when gemini runs)" })
+	local ok = pcall(tern.process.run, argv, { timeout_ms = FETCH_TIMEOUT_MS, cwd = home_dir() }, function(res)
+		if res.timed_out or res.status ~= 0 then
+			finish(copilot_gh_error(res))
 			return
 		end
-	end
-	local headers = { ["Authorization"] = "Bearer " .. creds.access_token, ["Content-Type"] = "application/json" }
-	local function quota(project: string?)
-		sub_fetch("gemini", GEMINI_QUOTA_URL, {
-			method = "POST",
-			headers = headers,
-			body = if project then tern.json.encode({ project = project }) else "{}",
-		}, function(out)
-			if out.kind == "error" and (out.err == "HTTP 403" or out.err == "HTTP 404") then
-				done({ kind = "none" })
-			else
-				done(out)
-			end
-		end, parse_gemini)
-	end
-	local ok = pcall(tern.fetch, GEMINI_LOAD_URL, {
-		method = "POST",
-		headers = headers,
-		body = tern.json.encode({ metadata = { ideType = "GEMINI_CLI", pluginType = "GEMINI" } }),
-		timeout_ms = FETCH_TIMEOUT_MS,
-	}, function(res: FetchResult)
-		if res.status == 401 then
-			done({ kind = "expired", err = "HTTP 401" })
+		local body = decode_json_safe(res.stdout or "")
+		if body == nil then
+			finish({ kind = "error", err = "response is not JSON" })
 			return
 		end
-		local project: string? = nil
-		local body = if not res.error and res.status >= 200 and res.status < 300 then decode_json_safe(res.body) else nil
-		if type(body) == "table" then
-			local p = body.cloudaicompanionProject or body.cloudAiCompanionProject
-			if type(p) == "table" then
-				p = p.id
-			end
-			if type(p) == "string" and string.match(p, "^[%w%-]+$") then
-				project = p
-			end
-		end
-		-- The project only selects the quota lane; the quota call decides whether there is one.
-		quota(project)
+		local ok_parse, parsed = pcall(parse_copilot, body)
+		finish(if ok_parse then parsed else { kind = "error", err = "unexpected response shape" })
 	end)
 	if not ok then
-		done({ kind = "error", err = "request rejected by tern.fetch" })
+		finish({ kind = "error", err = "could not start gh" })
 	end
 end
 
@@ -1315,32 +986,11 @@ SUB_PROVIDERS = ({
 		logo = "github-copilot",
 		icon = "provider-github-copilot",
 		detect = function(): boolean
-			for _, p in ipairs(copilot_paths()) do
-				if path_exists(p) then
-					return true
-				end
-			end
-			-- No Windows file at all: with a `wsl` setting, the WSL home's hosts.yml.
-			local wsl_hosts = wsl_path(WSL_GH_HOSTS_REL, "copilot")
-			return wsl_hosts ~= nil and path_exists(wsl_hosts)
+			return wslcli.copilot() ~= nil
 		end,
 		fetch = fetch_copilot,
 		parse = parse_copilot,
-		login_hint = "Sign in again with `gh auth login` or your Copilot editor plugin, then refresh.",
-	},
-	{
-		id = "gemini",
-		name = "Gemini",
-		logo = "gemini",
-		icon = "provider-gemini",
-		detect = function(): boolean
-			local p = gemini_creds_path()
-			return p ~= nil and path_exists(p)
-		end,
-		fetch = fetch_gemini,
-		parse = parse_gemini,
-		login_hint = "Run `gemini` once to renew its sign-in, then refresh.",
-		stale_ok = true,
+		login_hint = "Sign in again with `gh auth login`, then refresh.",
 	},
 	{
 		id = "kimi",
@@ -1462,9 +1112,6 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 			st.last_err = "none"
 			tern.log.info("agent-quota: " .. p.id .. " login found, but no subscription usage to show")
 		end
-		if out.remember then
-			kv_set(subs_cfg.gh_none_key, out.remember)
-		end
 		st.last_msg = nil
 		local was_shown = not st.hidden
 		st.hidden = true
@@ -1478,12 +1125,7 @@ apply_sub_outcome = function(p: SubProvider, st: SubState, out: SubOutcome)
 		local was_shown = not st.hidden
 		-- A source that never showed numbers here stays hidden (and out of the bar) while its login is expired.
 		st.hidden = not subs_cfg.seen[p.id]
-		if p.stale_ok and had_ok then
-			local prev = st.sample :: SubSample
-			prev.expired = true
-		else
-			st.sample = { ok = false, expired = true, windows = {}, observed_ms = now_ms }
-		end
+		st.sample = { ok = false, expired = true, windows = {}, observed_ms = now_ms }
 		if was_shown or not st.hidden then
 			refresh_ui()
 		end
@@ -1527,12 +1169,7 @@ poll_sub = function(id: string)
 		if rt.unloaded or sub_state[id] ~= st then
 			return
 		end
-		-- A symlinked login file still being resolved: nothing armed, nothing noted, so the detection pass that
-		-- links.settle runs asks again at the due time (set_sub_present).
-		if out.kind == "pending" then
-			return
-		end
-		-- Asked with a WSL login (Claude's is dropped in fetch_claude_usage) that was turned off meanwhile.
+		-- Asked with a WSL CLI (Claude's is dropped in poll_claude) that was turned off meanwhile.
 		if out.wsl and rt.wsl_root == nil then
 			schedule_sub(id, st)
 			return
