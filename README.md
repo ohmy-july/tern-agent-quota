@@ -114,7 +114,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `SILICONFLOW_API_KEY`, `PPIO_API_KEY`, `NOVITA_API_KEY`, `AI_GATEWAY_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `<id>_api_key`, e.g. `deepseek_api_key`) |
 | a config provider | one of its `env` names is set, or it has a `key_command` (*Configured (key command)*) | as OpenGateway (kv `<id>_api_key`) |
 
-*Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again).
+*Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). When no `claude` CLI is found, the copy bundled with the Claude desktop app is used (newest version folder), before the WSL fallback.
 
 **Per OS.** Everything that differs between systems sits in one `PLATFORM` section near the top of `lib/core.luau`.
 
@@ -123,6 +123,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Home directory | `$HOME` | `$HOME` | `%USERPROFILE%` (where the CLIs keep their files), else `%HOME%` |
 | `PATH` separator, program names | `:`, `name` | `:`, `name` | `;`, `name.exe`, `name.cmd`, `name.bat` |
 | Extra binary dirs (besides `PATH`) | the list above | the list above | `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, `%APPDATA%\npm` |
+| Claude desktop app (when no `claude` CLI is found, before WSL) | `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude` (newest version folder) | — | `%APPDATA%\Claude\claude-code\<version>\<hash>\claude.exe` (newest version folder) |
 | Codex | `$CODEX_HOME` or `~/.codex` | same | `%CODEX_HOME%` or `%USERPROFILE%\.codex` |
 | `wsl` setting (fallback to WSL for `claude`, `agy`, `codex`, `gh`) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
 | Plugin data / `config.json` | see [Configuration](#%EF%B8%8F-configuration) | | |
@@ -137,7 +138,7 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 
 | Source | Reads | Runs | Sends to (as) |
 | - | - | - | - |
-| Claude | what `claude` prints (the plugin never reads Claude's credentials or Keychain) | `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, every 5 min (stops when logged out or without a subscription until *Refresh*, reload or Connect; with the [WSL fallback](#%EF%B8%8F-configuration) on and no `claude` in Windows, inside WSL through `wsl.exe`) | nothing (claude itself talks to Anthropic) |
+| Claude | what `claude` prints (the plugin never reads Claude's credentials or Keychain; from `claude auth status` only `loggedIn` and `authMethod` are read) | `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, every 5 min, plus `claude auth status` when a run has no usage lines or subscription banner (stops when logged out or without a subscription until *Refresh*, reload or Connect; with the [WSL fallback](#%EF%B8%8F-configuration) on and no `claude` in Windows, inside WSL through `wsl.exe`) | nothing (claude itself talks to Anthropic) |
 | Antigravity | what `agy` prints | `agy --print /usage --output-format text`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `agy` in Windows, inside WSL through `wsl.exe`) | nothing (agy itself talks to Google) |
 | Codex | what the app-server answers (the plugin never reads `~/.codex/auth.json`) | `codex app-server`, every 5 min, stopped after the answer (with the [WSL fallback](#%EF%B8%8F-configuration) on, inside WSL through `wsl.exe` when Windows has no Codex CLI, or only one without a login file while the WSL one has a login file). The CLI uses and **may renew its own login and writes its usual state under `~/.codex`** | nothing (the CLI talks to OpenAI) |
 | Copilot | what `gh` prints (the plugin never reads Copilot or `gh` tokens) | `gh api --hostname github.com /copilot_internal/user`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `gh` in Windows, inside WSL through `wsl.exe`) | nothing (gh itself talks to GitHub) |
@@ -303,7 +304,7 @@ Logos are optional and not included in this repository: they are other companies
 
 Detection re-runs every 3 minutes (no reload needed), and on *Refresh* (the card's round arrow, the block's `r`), so a CLI installed or signed in a moment ago appears; the 3-minute timer is not duplicated. A connected source that is not found is not polled. Before connecting, see [what each source needs](#-connecting-sources).
 
-- **Claude** (connected) — a `claude` binary is found (locally, or in WSL with the WSL fallback on). Usage is read from `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, so reset times are printed and parsed in UTC (any other label falls back to the raw text). When `claude` reports a logged-out state or no subscription, automatic polling stops until *Refresh*, a plugin reload or Connect.
+- **Claude** (connected) — a `claude` binary is found (locally, or in WSL with the WSL fallback on). When no `claude` CLI is found, the copy bundled with the Claude desktop app is used (newest version folder), before the WSL fallback. Usage is read from `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, so reset times are printed and parsed in UTC (any other label falls back to the raw text). A run without usage lines or a subscription banner is checked with `claude auth status` (only `loggedIn` and `authMethod` are read) to tell a logout from a non-subscription login. When `claude` reports a logged-out state or no subscription, automatic polling stops until *Refresh*, a plugin reload or Connect.
 - **Credit providers** (connected) — an API key is found ([order](#-where-keys-come-from-and-what-is-stored)).
 
 ### Limits of Tern's host environment

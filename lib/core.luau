@@ -20,6 +20,7 @@ type Platform = {
 	bin_dirs_env: { { env: string, rel: string } }, -- ... under the directory an environment variable names
 	bin_dirs_abs: { string }, -- ... at absolute paths
 	node_versions_rel: string?, -- under home: one directory per Node version, each with a `bin` (nvm)
+	claude_app: { env: string?, rel: string, bin: string }?, -- Claude desktop app's bundled CLI (`env` or home + `rel` / <ver> / <hash> + `bin`)
 	codex_home_rel: string, -- Codex's data directory, under home (CODEX_HOME overrides it)
 	profile_rels: { string }, -- shell files scanned for `[export ]NAME=value` key lines, under home
 	is_abs: (path: string) -> boolean,
@@ -33,7 +34,7 @@ local function env_nonempty(name: string): string?
 	return nil
 end
 
-local function unix_platform(): Platform
+local function unix_platform(claude_app: { env: string?, rel: string, bin: string }?): Platform
 	return {
 		wsl = false,
 		home_vars = { "HOME" },
@@ -46,6 +47,7 @@ local function unix_platform(): Platform
 		bin_dirs_env = {},
 		bin_dirs_abs = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" },
 		node_versions_rel = "/.nvm/versions/node",
+		claude_app = claude_app,
 		codex_home_rel = "/.codex",
 		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
 		is_abs = function(path: string): boolean
@@ -55,8 +57,8 @@ local function unix_platform(): Platform
 end
 
 local PLATFORMS: { [string]: Platform } = {
-	macos = unix_platform(),
-	linux = unix_platform(),
+	macos = unix_platform({ env = nil :: string?, rel = "/Library/Application Support/Claude/claude-code", bin = "/claude.app/Contents/MacOS/claude" }),
+	linux = unix_platform(nil),
 	windows = {
 		wsl = true,
 		-- USERPROFILE first: the CLIs keep their files there and ignore HOME on Windows.
@@ -72,6 +74,7 @@ local PLATFORMS: { [string]: Platform } = {
 		},
 		bin_dirs_abs = {},
 		node_versions_rel = nil,
+		claude_app = { env = "APPDATA", rel = "/Claude/claude-code", bin = "/claude.exe" },
 		codex_home_rel = "/.codex",
 		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
 		is_abs = function(path: string): boolean
@@ -212,6 +215,7 @@ local function wsl_apply(cfg_root: string?, cfg_distro: string?)
 end
 
 local CLAUDE_ARGS = { "-p", "/usage", "--no-session-persistence", "--setting-sources=", "--output-format", "text" }
+local CLAUDE_AUTH_ARGS = { "auth", "status" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/user" }
 
@@ -303,6 +307,7 @@ local TICK_MS = 60 * 1000
 local MANUAL_REFRESH_MIN_MS = 15 * 1000
 local FETCH_TIMEOUT_MS = 20000
 local CLAUDE_TIMEOUT_MS = 30000
+local CLAUDE_AUTH_TIMEOUT_MS = 15000
 local AGY_TIMEOUT_MS = 45000
 local MAX_READ_BYTES = 512 * 1024
 
@@ -897,7 +902,7 @@ local function split_tabs(line: string): { string }
 	return cols
 end
 
-env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
+env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
 env.cut_bytes, env.days_from_civil, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.kv_api_key = cut_bytes, days_from_civil, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, kv_api_key
 env.kv_get, env.kv_set, env.latest, env.links, env.MANUAL_REFRESH_MIN_MS, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks = kv_get, kv_set, latest, links, MANUAL_REFRESH_MIN_MS, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls, read_file_safe, refresh_quota_blocks
 env.refresh_ui, env.round, env.rt, env.split_tabs, env.TICK_MS, env.trim, env.warn_once, env.widget_tone_for_pct, env.wsl_apply, env.WSL_FOUND_KV, env.WSL_GH_HOSTS_REL, env.WSL_OFF_KV = refresh_ui, round, rt, split_tabs, TICK_MS, trim, warn_once, widget_tone_for_pct, wsl_apply, WSL_FOUND_KV, WSL_GH_HOSTS_REL, WSL_OFF_KV

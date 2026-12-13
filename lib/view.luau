@@ -948,7 +948,7 @@ local sources: {
 		return tern.ui.node("col", {}, {})
 	end,
 	-- Claude's last failed ask, worded for the card, block, bar widget and Sources list: (text, tone, hint).
-	-- nil for no failure, an expired login (its sample says so) and failures without their own text.
+	-- nil for no failure and failures without their own text.
 	claude_problem = function(): (string?, string?, string?)
 		local k = rt.last_claude_err
 		if k == "timeout" then
@@ -957,6 +957,8 @@ local sources: {
 			return "Couldn't run claude CLI", "warn", nil
 		elseif k == "parse" then
 			return "Couldn't read claude usage output", "warn", nil
+		elseif k == "auth" then
+			return "Login expired", "warn", "Sign in to Claude Code and press Refresh."
 		elseif k == "no_sub" then
 			return "Claude subscription required", "warn", "Sign in to Claude Code and press Refresh."
 		elseif k and string.sub(k, 1, 5) == "exit_" then
