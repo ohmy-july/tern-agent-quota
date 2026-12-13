@@ -99,7 +99,7 @@ end
 -- take most of a millisecond, and a widget draw has 4 ms. kv_set drops the kept value, so the next read asks kv again.
 -- Another writer of kv.json is not seen by the draw (kept value). `fresh` reads kv again and replaces the kept value (a
 -- failed read keeps nothing); it is used where consent is decided or written (the detection pass, the Connect and
--- Disconnect handlers, and gate.enabled before each poll sends) and where a pin is cleared (forget_source). Never on the draw.
+-- Disconnect handlers, and gate.enabled in every poll: poll_sub, poll_claude, poll_agy, poll_credit) and where a pin is cleared (forget_source). Never on the draw.
 local kv_get: (key: string, fresh: boolean?) -> any
 local kv_set: (key: string, value: any) -> ()
 do
@@ -222,8 +222,9 @@ local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/use
 -- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
 -- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
 local CONFIG_NAME = "config.json"
--- Subscription sources are opt-in: `gate.enabled(id)` (defined with the config reader below) is checked right
--- before every process run or request of a source. `on`, `broken`, `off`, `found` and
+-- Subscription sources are opt-in: `gate.enabled(id)` (defined with the config reader below) is checked in each poll
+-- function. For a registry source that is once, at the start of poll_sub, the only caller of a registry `fetch`: a new
+-- caller must go through poll_sub. Claude, agy and the credit providers check it in their own poll functions. `on`, `broken`, `off`, `found` and
 -- `keyed` cache the last detection pass for rendering (no file access while rendering). `pending`: the one source
 -- whose Connect waits for Confirm (in memory only, so a reload drops it). `managing`: the hover card shows the
 -- Sources list.
@@ -246,8 +247,7 @@ type Gate = {
 	managing: boolean,
 }
 local gate: Gate = {
-	ids = { claude = true, agy = true, codex = true, copilot = true, kimi = true, zai = true, minimax = true,
-		ollama = true, synthetic = true, ["opencode-go"] = true },
+	ids = { claude = true, agy = true }, -- lib/subs.luau adds the SUB_PROVIDERS ids
 	-- On Windows the plugin's own file is named relative to the plugin directory: a linked plugin's `tern.plugin.dir` can be a
 	-- verbatim `\\?\UNC\...` path, where a `/` joined onto it is not a separator. Elsewhere the absolute path is kept
 	-- (a symlinked file is looked up by its absolute path).
@@ -258,17 +258,9 @@ local gate: Gate = {
 	clicks = function(): ({ [string]: any }, { [string]: any })
 		return {}, {}
 	end,
-	-- Built-in API credit providers (config providers are known by their `providers[].id`).
-	credit_ids = {
-		opengateway = true,
-		openrouter = true,
-		deepseek = true,
-		moonshot = true,
-		siliconflow = true,
-		ppio = true,
-		novita = true,
-		["vercel-ai-gateway"] = true,
-	},
+	-- Built-in API credit providers, filled from BUILTIN_PROVIDERS in lib/credit.luau (config providers are known
+	-- by their `providers[].id`).
+	credit_ids = {},
 	-- The credit ids added in 0.10.0: a config entry with one of them may have sent its key to another host.
 	new_ids = { deepseek = true, moonshot = true, siliconflow = true, ppio = true, novita = true, ["vercel-ai-gateway"] = true },
 	hosts = {},
@@ -337,12 +329,10 @@ type ClaudeSample = {
 }
 
 type AgyEntry = {
-	pool: string,
 	window: string,
 	pool_label: string,
 	window_label: string,
 	used_pct: number?,
-	remaining_pct: number?,
 	disabled: boolean,
 	na: boolean,
 	resets_at_ms: number?,
@@ -352,8 +342,6 @@ type AgyEntry = {
 type AgySample = {
 	ok: boolean,
 	entries: { AgyEntry },
-	by_key: { [string]: AgyEntry },
-	raw: string,
 	observed_ms: number,
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
@@ -734,7 +722,7 @@ local function prune_quota_blocks()
 end
 
 local function refresh_quota_blocks()
-	if rt.unloaded then
+	if rt.unloaded or next(rt.quota_blocks) == nil then
 		return
 	end
 	prune_quota_blocks()

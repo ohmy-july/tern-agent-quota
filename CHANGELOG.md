@@ -2,6 +2,13 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] - 2026-12-13
+
+### Changed
+
+- A custom credit provider's `logo`, or its `id` when `logo` is not set or is rejected, picks a logo file only if it is letters, digits and `-` and does not end in `-dark`, the same rule `window.luau` applies. A provider whose `id` has `_` or ends in `-dark`, or whose `logo` ends in `-dark`, now keeps the generic icon in the block card.
+- Internal cleanup, no other behavior change: the text the Sources list shows before Confirm is the `does` field of each `SUB_PROVIDERS` entry (adding a source no longer needs a line in `lib/view.luau`); the logo file rule lives in one place (`provider_logo_path` in `lib/credit.luau`); the detection pass probes each source once and redraws once; `poll_sub` is the only caller of a registry source's `fetch` and checks there that the source is on.
+
 ## [0.12.0] - 2026-12-13
 
 ### Changed
@@ -264,7 +271,8 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.12.0]: https://github.com/ohmy-july/tern-agent-quota/compare/5cd237d...HEAD
+[0.12.1]: https://github.com/ohmy-july/tern-agent-quota/compare/11200f0...HEAD
+[0.12.0]: https://github.com/ohmy-july/tern-agent-quota/compare/5cd237d...11200f0
 [0.11.5]: https://github.com/ohmy-july/tern-agent-quota/compare/632eafd...5cd237d
 [0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
 [0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b

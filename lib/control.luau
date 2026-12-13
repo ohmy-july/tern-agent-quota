@@ -289,7 +289,7 @@ end
 -- === Detection ===
 
 -- Starts polling a newly found source; drops samples/errors/timers of a vanished one.
-local function set_detected(name: string, found: boolean)
+local function set_detected(name: string, found: boolean): boolean
 	if detected[name] == found then
 		-- Still found, but nothing armed and nothing on its way (an ask refused at the gate, or an error before its
 		-- timer was set): the chain starts again at its saved due time.
@@ -314,7 +314,7 @@ local function set_detected(name: string, found: boolean)
 				end
 			end)
 		end
-		return
+		return false
 	end
 	detected[name] = found
 	if found then
@@ -370,7 +370,7 @@ local function set_detected(name: string, found: boolean)
 			latest.agy = nil
 		end
 	end
-	refresh_ui()
+	return true
 end
 
 -- Cheap: a few stat calls and file reads (each config, shell and key file read once per pass), and `realpath` for a
@@ -390,21 +390,34 @@ detect_once = function()
 		restore_claude()
 	end
 	gate.on, gate.broken, gate.off = on, broken, off
+	local dirty = false
 	-- Guarded so a surprise in user config can never stop the detection timer.
 	local ok_credit, credit_res = pcall(detect_credit_providers)
 	if not ok_credit then
 		config_warn("credit detection failed: " .. tostring(credit_res))
 	elseif credit_res then
-		refresh_ui()
+		dirty = true
 	end
 	-- After detect_credit_providers: that is where the WSL fallback (`wsl_root`) is applied, which `agy` may need.
-	set_detected("agy", on.agy == true and wslcli.agy() ~= nil)
-	local ok_subs, subs_res = pcall(detect_subs)
+	-- Each source is probed once per pass; the same answers feed detection, the registry and the Sources list.
+	local agy_found = wslcli.agy() ~= nil
+	local claude_found = wslcli.claude() ~= nil
+	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
+	local found: { [string]: boolean } = { claude = claude_found, agy = agy_found }
+	for _, p in ipairs(SUB_PROVIDERS) do
+		if p.detect then
+			local ok_d, hit = pcall(p.detect)
+			found[p.id] = ok_d and hit == true
+		end
+	end
+	dirty = set_detected("agy", on.agy == true and agy_found) or dirty
+	local ok_subs, subs_res = pcall(detect_subs, found)
 	if not ok_subs then
 		tern.log.warn("agent-quota: subscription detection failed")
 	elseif subs_res then
-		refresh_ui()
+		dirty = true
 	end
+	gate.found = found
 
 	-- What a source that is off leaves behind (numbers restored at load, its graph history) goes too.
 	local pruned = false
@@ -416,7 +429,7 @@ detect_once = function()
 	end
 	if pruned then
 		save_history()
-		refresh_ui()
+		dirty = true
 	end
 	for id in pairs(gate.ids) do
 		if not broken and not on[id] then
@@ -424,29 +437,18 @@ detect_once = function()
 		end
 	end
 
-	local claude_found = wslcli.claude() ~= nil
+	dirty = set_detected("claude", on.claude == true and claude_found) or dirty
 	if not on.claude then
-		set_detected("claude", false)
 		latest.claude = nil
 		rt.last_claude_err = nil
 		if not broken then
 			kv_set(CLAUDE_KV_KEY, nil)
 		end
-	else
-		set_detected("claude", claude_found)
 	end
 
-	-- For the Sources list: what is installed here, by stat checks only (no reads, no processes, no requests).
-	local found: { [string]: boolean } = {}
-	found.claude = claude_found
-	found.agy = wslcli.agy() ~= nil
-	for _, p in ipairs(SUB_PROVIDERS) do
-		if p.detect then
-			local ok_d, hit = pcall(p.detect)
-			found[p.id] = ok_d and hit == true
-		end
+	if dirty then
+		refresh_ui()
 	end
-	gate.found = found
 end
 
 -- The last `realpath` lookup landed with a new answer (read_file_safe): one detection pass reads config.json, the
