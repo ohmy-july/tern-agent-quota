@@ -1,27 +1,18 @@
 --!strict
--- aq_core.luau: configuration, platform paths, helpers, gate and shared state; part of the host half, required once by host.luau.
+-- lib/core.luau: configuration, platform paths, helpers, gate and shared state; part of the host half, required once by host.luau.
 return function(env: any)
 -- Configuration constants. Edit and run `tern plugin reload agent-quota` to apply.
-local CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-local CLAUDE_BETA_HEADER = "oauth-2025-04-20"
-
-local CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials"
-local KEYCHAIN_TIMEOUT_MS = 10000
 
 -- === Per-OS facts ===
 -- Everything that differs between macOS, Linux and Windows lives in this one section, keyed by `tern.runtime.os`;
 -- the code below asks `PLATFORM` and never looks at the OS itself. macOS and Linux share the Unix values. A path
--- is a home-relative suffix written with `/` (Windows' file APIs and `tern.fs` accept it; `PLATFORM.native` turns
+-- is a home-relative suffix written with `/` (Windows' file APIs and `tern.fs` accept it; `native_path` turns
 -- a path into the OS's own separators where it is run as a program).
---   Verified on a Windows PC: ~/.claude/.credentials.json, ~/.codex, %APPDATA%\GitHub CLI\hosts.yml (gh's config
---   dir on Windows), ~/.local/bin, %LOCALAPPDATA%\Microsoft\WinGet\Links.
---   Kept as on Unix, unverified on Windows: ~/.gemini/oauth_creds.json, ~/.config/github-copilot/*.json, the
---   shell files in `profile_rels`.
+--   Verified on a Windows PC: ~/.codex, ~/.local/bin, %LOCALAPPDATA%\Microsoft\WinGet\Links.
+--   Kept as on Unix, unverified on Windows: the shell files in `profile_rels`.
 type Platform = {
-	keychain: boolean, -- the macOS login Keychain is a credential store here
 	wsl: boolean, -- the `wsl` setting of config.json applies (see WSL below)
 	home_vars: { string }, -- environment variables tried in order for the home directory
-	home_missing: string, -- what a missing home is called in messages
 	path_sep: string, -- separator between PATH entries
 	dir_sep: string, -- the OS's own directory separator
 	exe_suffixes: { string }, -- appended to a program name when looking for it ("" = the bare name)
@@ -29,11 +20,8 @@ type Platform = {
 	bin_dirs_env: { { env: string, rel: string } }, -- ... under the directory an environment variable names
 	bin_dirs_abs: { string }, -- ... at absolute paths
 	node_versions_rel: string?, -- under home: one directory per Node version, each with a `bin` (nvm)
-	claude_creds_rel: string, -- Claude Code's credentials file, under home
+	claude_app: { env: string?, rel: string, bin: string }?, -- Claude desktop app's bundled CLI (`env` or home + `rel` / <ver> / <hash> + `bin`)
 	codex_home_rel: string, -- Codex's data directory, under home (CODEX_HOME overrides it)
-	gemini_creds_rel: string, -- Gemini CLI's OAuth file, under home
-	copilot_editor_rels: { string }, -- Copilot editor plugins' token files (apps.json, hosts.json), under home
-	gh_hosts: (home: string) -> { string }, -- GitHub CLI hosts.yml candidates, best first
 	profile_rels: { string }, -- shell files scanned for `[export ]NAME=value` key lines, under home
 	is_abs: (path: string) -> boolean,
 }
@@ -46,12 +34,10 @@ local function env_nonempty(name: string): string?
 	return nil
 end
 
-local function unix_platform(keychain: boolean): Platform
+local function unix_platform(claude_app: { env: string?, rel: string, bin: string }?): Platform
 	return {
-		keychain = keychain,
 		wsl = false,
 		home_vars = { "HOME" },
-		home_missing = "HOME",
 		path_sep = ":",
 		dir_sep = "/",
 		exe_suffixes = { "" },
@@ -61,13 +47,8 @@ local function unix_platform(keychain: boolean): Platform
 		bin_dirs_env = {},
 		bin_dirs_abs = { "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin" },
 		node_versions_rel = "/.nvm/versions/node",
-		claude_creds_rel = "/.claude/.credentials.json",
+		claude_app = claude_app,
 		codex_home_rel = "/.codex",
-		gemini_creds_rel = "/.gemini/oauth_creds.json",
-		copilot_editor_rels = { "/.config/github-copilot/apps.json", "/.config/github-copilot/hosts.json" },
-		gh_hosts = function(home: string): { string }
-			return { home .. "/.config/gh/hosts.yml" }
-		end,
 		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
 		is_abs = function(path: string): boolean
 			return string.sub(path, 1, 1) == "/"
@@ -76,15 +57,13 @@ local function unix_platform(keychain: boolean): Platform
 end
 
 local PLATFORMS: { [string]: Platform } = {
-	macos = unix_platform(true),
-	linux = unix_platform(false),
+	macos = unix_platform({ env = nil :: string?, rel = "/Library/Application Support/Claude/claude-code", bin = "/claude.app/Contents/MacOS/claude" }),
+	linux = unix_platform(nil),
 	windows = {
-		keychain = false,
 		wsl = true,
-		-- USERPROFILE first: Claude Code, Codex, gh and Gemini CLI keep their files there and ignore HOME on
-		-- Windows. HOME is only a fallback; one in the MSYS form (`/c/Users/x`) is skipped by home_dir.
+		-- USERPROFILE first: the CLIs keep their files there and ignore HOME on Windows.
+		-- HOME is only a fallback; one in the MSYS form (`/c/Users/x`) is skipped by home_dir.
 		home_vars = { "USERPROFILE", "HOME" },
-		home_missing = "HOME/USERPROFILE",
 		path_sep = ";",
 		dir_sep = "\\",
 		exe_suffixes = { ".exe", ".cmd", ".bat" }, -- .cmd/.bat: npm's shims
@@ -95,19 +74,8 @@ local PLATFORMS: { [string]: Platform } = {
 		},
 		bin_dirs_abs = {},
 		node_versions_rel = nil,
-		claude_creds_rel = "/.claude/.credentials.json",
+		claude_app = { env = "APPDATA", rel = "/Claude/claude-code", bin = "/claude.exe" },
 		codex_home_rel = "/.codex",
-		gemini_creds_rel = "/.gemini/oauth_creds.json",
-		copilot_editor_rels = { "/.config/github-copilot/apps.json", "/.config/github-copilot/hosts.json" },
-		gh_hosts = function(home: string): { string }
-			local out: { string } = {}
-			local appdata = env_nonempty("APPDATA")
-			if appdata then
-				table.insert(out, appdata .. "/GitHub CLI/hosts.yml")
-			end
-			table.insert(out, home .. "/.config/gh/hosts.yml")
-			return out
-		end,
 		profile_rels = { "/.profile", "/.zshenv", "/.zprofile", "/.zshrc", "/.bash_profile", "/.bashrc" },
 		is_abs = function(path: string): boolean
 			-- `C:\...` or `C:/...`, or a UNC path `\\host\share`.
@@ -180,22 +148,21 @@ local function kv_api_key(id: string): string?
 end
 
 -- === WSL (Windows only, opt-in) ===
--- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the file-based sources (Claude's
--- credentials file, Gemini CLI's OAuth file, the GitHub CLI's hosts.yml) fall back to the files of a WSL distro, read
--- through `\\wsl.localhost\<distro>`. The distro and home are given in config.json, or found once after Turn on + Confirm
--- (see below, by trying the usual distro names); never otherwise. The login files are only read (the plugin writes
--- nothing there); the one thing run is `agy` and `codex` (see wslcli), through `wsl.exe`, when Windows has none. Touching that path starts a stopped distro, which is why it is opt-in, and why it is only
--- looked at when the Windows file is missing (Claude: or gives no usable token). Read only: no token is written
--- back or refreshed. `wsl_root` stays nil until a valid key or a found home turns it on, so no code path below touches a WSL path before then.
+-- `"wsl": { "distro": "Ubuntu", "home": "/home/you" }` in config.json lets the CLI sources (`claude`, `agy`, `codex`
+-- and `gh` for Copilot; see wslcli) fall back to running inside a WSL distro through `wsl.exe` when Windows has none.
+-- The distro and home are given in config.json, or found once after Turn on + Confirm (see below, by trying the usual
+-- distro names); never otherwise. Touching `\\wsl.localhost\<distro>` starts a stopped distro, which is why it is
+-- opt-in, and why it is only looked at when the Windows binary is missing (Codex: or has no login while WSL does).
+-- `wsl_root` stays nil until a valid key or a found home turns it on, so no code path below touches a WSL path before then.
 -- On Windows the Sources list has a "WSL fallback" row (On/Off), config or not. With a valid `wsl` key, that key wins:
 -- default on, Off is kv `wsl_off`, `wsl_root` is then nil too, and `wsl_configured` keeps the root to turn it on again.
--- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a login file (wsl_discover,
--- only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
-type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_in_flight: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
+-- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a known CLI or login file
+-- (wsl_discover, only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
+type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_nosub_runs: number, claude_in_flight: boolean, claude_parked: boolean, claude_app_skip: boolean, claude_wsl: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
 -- Mutable chunk-scope state lives in this one table (a main chunk may hold only 200 register locals); a field the type marks optional starts nil.
 -- rt.wsl_cfg_distro: the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
 -- rt.wsl_note: why the last Turn on found nothing (shown on the row; memory only)
-local rt: RtState = { claude_in_flight = false, agy_in_flight = false, unloaded = false, claude_delay_ms = 0, last_manual_ms = 0, display_mode = "used", quota_blocks = {}, credit_providers = {}, credit_by_id = {} } -- claude_delay_ms and display_mode are set again where they used to be declared
+local rt: RtState = { claude_in_flight = false, claude_parked = false, claude_app_skip = false, claude_wsl = false, agy_in_flight = false, unloaded = false, claude_delay_ms = 0, claude_nosub_runs = 0, last_manual_ms = 0, display_mode = "used", quota_blocks = {}, credit_providers = {}, credit_by_id = {} } -- claude_delay_ms and display_mode are set again where they used to be declared
 local WSL_OFF_KV = "wsl_off"
 local WSL_FOUND_KV = "wsl_found" -- { distro, home } found by Turn on, used only without a `wsl` key in config.json
 -- `gate.pending.id` of a waiting "turn on" (not a source id shape, so no source can share it).
@@ -247,13 +214,16 @@ local function wsl_apply(cfg_root: string?, cfg_distro: string?)
 	end
 end
 
+local CLAUDE_ARGS = { "-p", "/usage", "--no-session-persistence", "--setting-sources=", "--output-format", "text" }
+local CLAUDE_AUTH_ARGS = { "auth", "status" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
+local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/user" }
 
 -- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
 -- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
 local CONFIG_NAME = "config.json"
 -- Subscription sources are opt-in: `gate.enabled(id)` (defined with the config reader below) is checked right
--- before every credential read, Keychain or process run and request of a source. `on`, `broken`, `off`, `found` and
+-- before every process run or request of a source. `on`, `broken`, `off`, `found` and
 -- `keyed` cache the last detection pass for rendering (no file access while rendering). `pending`: the one source
 -- whose Connect waits for Confirm (in memory only, so a reload drops it). `managing`: the hover card shows the
 -- Sources list.
@@ -276,7 +246,7 @@ type Gate = {
 	managing: boolean,
 }
 local gate: Gate = {
-	ids = { claude = true, agy = true, codex = true, copilot = true, gemini = true, kimi = true, zai = true, minimax = true,
+	ids = { claude = true, agy = true, codex = true, copilot = true, kimi = true, zai = true, minimax = true,
 		ollama = true, synthetic = true, ["opencode-go"] = true },
 	-- On Windows the plugin's own file is named relative to the plugin directory: a linked plugin's `tern.plugin.dir` can be a
 	-- verbatim `\\?\UNC\...` path, where a `/` joined onto it is not a separator. Elsewhere the absolute path is kept
@@ -336,6 +306,8 @@ local DETECT_MS = 180 * 1000
 local TICK_MS = 60 * 1000
 local MANUAL_REFRESH_MIN_MS = 15 * 1000
 local FETCH_TIMEOUT_MS = 20000
+local CLAUDE_TIMEOUT_MS = 30000
+local CLAUDE_AUTH_TIMEOUT_MS = 15000
 local AGY_TIMEOUT_MS = 45000
 local MAX_READ_BYTES = 512 * 1024
 
@@ -360,8 +332,8 @@ type ClaudeSample = {
 	seven_day: ClaudeWindow?,
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
-	wsl: boolean?, -- the login came from the WSL home (`wsl` in config.json)
-	refused: boolean?, -- with `expired`: the server refused the token (HTTP 401/403), not a local check
+	wsl: boolean?, -- the numbers came from `claude` run inside WSL
+	app: boolean?, -- the numbers came from the `claude` bundled with the Claude desktop app
 }
 
 type AgyEntry = {
@@ -646,6 +618,16 @@ local function cut_bytes(s: string, max: number): string
 	return string.sub(s, 1, cut)
 end
 
+-- Howard Hinnant civil-from-days inverse: UTC year/month/day to days since 1970-01-01.
+local function days_from_civil(year: number, month: number, day: number): number
+	local y = year - (if month <= 2 then 1 else 0)
+	local era = math.floor(y / 400)
+	local yoe = y - era * 400
+	local doy = math.floor((153 * (month + (if month > 2 then -3 else 9)) + 2) / 5) + day - 1
+	local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+	return era * 146097 + doe - 719468
+end
+
 -- Parse ISO 8601 timestamp (e.g. "2026-11-27T06:00:00Z" or "2026-11-27T06:00:00.253973+00:00")
 -- into UTC Unix epoch milliseconds.
 local function parse_iso_ms(iso: string?): number?
@@ -667,13 +649,7 @@ local function parse_iso_ms(iso: string?): number?
 		return nil
 	end
 
-	-- Howard Hinnant civil-from-days inverse (UTC)
-	local y = year - (if month <= 2 then 1 else 0)
-	local era = math.floor(y / 400)
-	local yoe = y - era * 400
-	local doy = math.floor((153 * (month + (if month > 2 then -3 else 9)) + 2) / 5) + day - 1
-	local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
-	local days = era * 146097 + doe - 719468
+	local days = days_from_civil(year, month, day)
 	local total_sec = days * 86400 + hour * 3600 + min * 60 + sec
 
 	local tail = rest or ""
@@ -769,7 +745,7 @@ local function refresh_quota_blocks()
 	end
 end
 
--- env.on_samples: set by aq_view (record_history)
+-- env.on_samples: set by lib/view (record_history)
 
 local function refresh_ui()
 	if env.on_samples then
@@ -805,7 +781,6 @@ local links: {
 	pending: { [string]: boolean },
 	dirty: boolean, -- a first answer or a changed one came in: settle when the last lookup lands
 	restored: boolean, -- restore_claude ran (at the first detection pass that could read config.json)
-	claude_local: boolean, -- a local-only Claude read (poll_claude(true)) was pending: run again at settle
 	settle: () -> (),
 	err_line: (e: any) -> string,
 } = {
@@ -814,7 +789,6 @@ local links: {
 	pending = {},
 	dirty = false,
 	restored = false,
-	claude_local = false,
 	settle = function() end,
 	-- A caught Tern error for logs and the UI: its first line, without "runtime error: " (no Lua traceback).
 	err_line = function(e: any): string
@@ -929,8 +903,8 @@ local function split_tabs(line: string): { string }
 	return cols
 end
 
-env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_BETA_HEADER, env.CLAUDE_KEYCHAIN_SERVICE, env.CLAUDE_POLL_MS, env.CLAUDE_USAGE_URL, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_BACKOFF_MAX_MS, CLAUDE_BETA_HEADER, CLAUDE_KEYCHAIN_SERVICE, CLAUDE_POLL_MS, CLAUDE_USAGE_URL, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
-env.cut_bytes, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.KEYCHAIN_TIMEOUT_MS, env.kv_api_key = cut_bytes, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, KEYCHAIN_TIMEOUT_MS, kv_api_key
+env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
+env.cut_bytes, env.days_from_civil, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.kv_api_key = cut_bytes, days_from_civil, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, kv_api_key
 env.kv_get, env.kv_set, env.latest, env.links, env.MANUAL_REFRESH_MIN_MS, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks = kv_get, kv_set, latest, links, MANUAL_REFRESH_MIN_MS, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls, read_file_safe, refresh_quota_blocks
 env.refresh_ui, env.round, env.rt, env.split_tabs, env.TICK_MS, env.trim, env.warn_once, env.widget_tone_for_pct, env.wsl_apply, env.WSL_FOUND_KV, env.WSL_GH_HOSTS_REL, env.WSL_OFF_KV = refresh_ui, round, rt, split_tabs, TICK_MS, trim, warn_once, widget_tone_for_pct, wsl_apply, WSL_FOUND_KV, WSL_GH_HOSTS_REL, WSL_OFF_KV
 env.wsl_path, env.WSL_PENDING_ID, env.wsl_root_for = wsl_path, WSL_PENDING_ID, wsl_root_for

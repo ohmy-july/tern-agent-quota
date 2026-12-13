@@ -2,6 +2,20 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.0] - 2026-12-13
+
+### Changed
+
+- **Claude** now reads usage by running `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC` (argv, no shell; 30 s timeout; in WSL via `env TZ=UTC`) instead of reading `~/.claude/.credentials.json` or the macOS Keychain and calling `api.anthropic.com`. Parses the session (`5h`), all-models weekly (`7d`) and any per-model weekly lines, parses `(UTC)` reset times directly with Gregorian epoch arithmetic (falling back to the raw text when unparseable or without `(UTC)`), detects login-expired and non-subscription output (stopping automatic polling until *Refresh*, reload or Connect), and backs off up to 15 min on plain CLI failures while keeping earlier numbers. A run that exits 0 with output but no usage lines, no login-expired text and no subscription banner is checked with `claude auth status` (15 s timeout; only `loggedIn` and `authMethod` are read) to tell a logout from a non-subscription login. Detected when a `claude` binary is found; when no `claude` CLI is found, uses the copy bundled with the Claude desktop app (newest version folder that has the binary) before falling back on Windows (with WSL fallback on) to `claude` inside WSL through `wsl.exe`. On Windows, when the app's CLI reports a logout and WSL has `claude`, `claude` in WSL is used until *Refresh*, a reload or turning the WSL fallback off. Numbers from the app's CLI are tagged `App` (`Claude · App`, `Connected · App`) and numbers from WSL `WSL` (`Connected · WSL`); the error detail and the log name the app's CLI or WSL.
+- **GitHub Copilot** now reads usage by running `gh api --hostname github.com /copilot_internal/user` (argv, no shell) instead of reading Copilot editor plugin files, `hosts.yml` tokens or `gh auth token` and calling `api.github.com` directly. Decodes stdout through the existing parser, maps HTTP 401 / not-logged-in output to *Login expired*, HTTP 403/404 to no Copilot (or a failure after earlier numbers), and HTTP 429, a 403 rate limit, 5xx, network errors or timeouts to backoff. Detected when a `gh` binary is found; on Windows with WSL fallback on, falls back to `gh` inside WSL through `wsl.exe` when Windows has none.
+
+- The seven modules moved into `lib/` without the `aq_` prefix (`lib/core.luau`, `lib/local.luau`, `lib/credit.luau`, `lib/subs.luau`, `lib/view.luau`, `lib/control.luau`, `lib/block.luau`); `host.luau` and `window.luau` stay at the top. Log lines that print a caught Lua error name the new paths.
+
+### Removed
+
+- **Gemini CLI** source (`gemini` id, `agent-quota/gemini` widget, OAuth token reader and Code Assist requests). A `config.json` that still lists `gemini` in `enable` or `disable` is ignored with a warning.
+- Direct reads of Claude, Copilot and GitHub CLI OAuth tokens, macOS Keychain (`security`) lookups, spoofed Copilot editor-plugin headers, and the `copilot_gh_none` cache (cleared at load).
+
 ## [0.11.5] - 2026-12-12
 
 ### Changed
@@ -250,6 +264,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.12.0]: https://github.com/ohmy-july/tern-agent-quota/compare/5cd237d...HEAD
 [0.11.5]: https://github.com/ohmy-july/tern-agent-quota/compare/632eafd...5cd237d
 [0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
 [0.11.3]: https://github.com/ohmy-july/tern-agent-quota/compare/b8b87cf...2a06e2b

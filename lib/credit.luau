@@ -1,5 +1,5 @@
 --!strict
--- aq_credit.luau: API credit provider registry, key lookup and polling; part of the host half, required once by host.luau.
+-- lib/credit.luau: API credit provider registry, key lookup and polling; part of the host half, required once by host.luau.
 type CreditFields = {
 	balance: number?, -- remaining, in `currency`
 	total: number?, -- purchased / limit the balance is part of
@@ -541,6 +541,8 @@ gate.scan = function(fresh: boolean?): ({ [string]: boolean }, boolean, { [strin
 						local id = if type(v) == "string" then string.lower(trim(v)) else nil
 						if id == "shell" then
 							config_warn(path .. ": 'shell' in " .. field .. " is no longer a source; ignored")
+						elseif id == "gemini" and not known(id) then
+							config_warn(path .. ": 'gemini' is no longer a source; ignored")
 						elseif id and known(id) then
 							if field == "enable" then
 								-- A config entry with a built-in's id does not consent to the built-in (its key would go
@@ -784,7 +786,7 @@ type KeyRun = { done: boolean?, signature: string?, running: boolean, forced: bo
 
 local command_values: { [string]: string } = {}
 local command_runs: { [string]: KeyRun } = {}
--- env.redetect_keys: set by aq_subs
+-- env.redetect_keys: set by lib/subs
 
 -- Not more often than every 10 minutes across reloads either (kv `polls`, `run:<id>`), unless Refresh asked or the
 -- input changed; a run held back is tried again when its cooldown ends.

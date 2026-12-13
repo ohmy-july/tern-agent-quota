@@ -1,13 +1,13 @@
 --!strict
 -- host.luau: requires the modules in load order, then registers the widgets and events.
 local env: any = {}
-require("./aq_core")(env)
-require("./aq_local")(env)
-require("./aq_credit")(env)
-require("./aq_subs")(env)
-require("./aq_view")(env)
-require("./aq_control")(env)
-require("./aq_block")(env)
+require("./lib/core")(env)
+require("./lib/local")(env)
+require("./lib/credit")(env)
+require("./lib/subs")(env)
+require("./lib/view")(env)
+require("./lib/control")(env)
+require("./lib/block")(env)
 local any_detected, BUILTIN_PROVIDERS, cancel_timer, codex_proc, credit_state, DETECT_MS, detect_once, order, PIN_API_KEY, PIN_SUB_KEY, refresh_now, refresh_ui = env.any_detected, env.BUILTIN_PROVIDERS, env.cancel_timer, env.codex_proc, env.credit_state, env.DETECT_MS, env.detect_once, env.order, env.PIN_API_KEY, env.PIN_SUB_KEY, env.refresh_now, env.refresh_ui
 local render_agents, render_agy, render_claude, render_credit, render_sub, rt, set_pin, shown_api, shown_sub, sources, stop_child, SUB_PROVIDERS = env.render_agents, env.render_agy, env.render_claude, env.render_credit, env.render_sub, env.rt, env.set_pin, env.shown_api, env.shown_sub, env.sources, env.stop_child, env.SUB_PROVIDERS
 local sub_state, TICK_MS, toggle_display, warn_once = env.sub_state, env.TICK_MS, env.toggle_display, env.warn_once
@@ -17,7 +17,7 @@ local sub_state, TICK_MS, toggle_display, warn_once = env.sub_state, env.TICK_MS
 
 tern.chrome.widget("agents", {
 	name = "Agent quota",
-	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Gemini, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
+	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
 	icon = "gauge",
 	styles = { "bar", "ring", "graph", "text" },
 	render = function()
@@ -27,7 +27,7 @@ tern.chrome.widget("agents", {
 
 tern.chrome.widget("claude", {
 	name = "Claude quota",
-	description = "Claude OAuth 5h and 7d usage",
+	description = "Claude 5h and 7d usage",
 	icon = "provider-anthropic",
 	styles = { "bar", "ring", "graph", "text" },
 	render = function()

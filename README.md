@@ -6,7 +6,7 @@
 
 Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 플러그인
 
-Claude · Antigravity · Codex · GitHub Copilot · Gemini CLI · Kimi Code · Z.ai · MiniMax · Ollama Cloud · Synthetic · OpenCode Go, plus OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway and your own credit APIs
+Claude · Antigravity · Codex · GitHub Copilot · Kimi Code · Z.ai · MiniMax · Ollama Cloud · Synthetic · OpenCode Go, plus OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway and your own credit APIs
 
 ![Agent quota hover card above Tern's widget bar, dark theme](docs/screenshot.png)
 
@@ -61,16 +61,15 @@ API credit providers (OpenGateway, OpenRouter, DeepSeek, Moonshot, SiliconFlow, 
 | Claude (Claude Code) | OpenGateway |
 | Antigravity (`agy`) | OpenRouter |
 | Codex | DeepSeek |
-| GitHub Copilot | Moonshot (Kimi API) |
-| Gemini CLI | SiliconFlow |
-| Kimi Code | PPIO |
-| Z.ai GLM Coding Plan | Novita AI |
-| MiniMax Coding/Token Plan | Vercel AI Gateway |
-| Ollama Cloud | any provider you add in `config.json` |
-| Synthetic | |
+| GitHub Copilot (`gh`) | Moonshot (Kimi API) |
+| Kimi Code | SiliconFlow |
+| Z.ai GLM Coding Plan | PPIO |
+| MiniMax Coding/Token Plan | Novita AI |
+| Ollama Cloud | Vercel AI Gateway |
+| Synthetic | any provider you add in `config.json` |
 | OpenCode Go | |
 
-Gemini CLI, Kimi, Z.ai and MiniMax have been tested with sample responses only; Ollama Cloud, Synthetic and OpenCode Go follow other open-source clients (unverified against live accounts, see [Reference](#-reference)); DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI and Vercel AI Gateway follow their providers' documentation and have not been checked against live accounts. See also the [Disclaimer](#%EF%B8%8F-disclaimer).
+Kimi, Z.ai and MiniMax have been tested with sample responses only; Ollama Cloud, Synthetic and OpenCode Go follow other open-source clients (unverified against live accounts, see [Reference](#-reference)); DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI and Vercel AI Gateway follow their providers' documentation and have not been checked against live accounts. See also the [Disclaimer](#%EF%B8%8F-disclaimer).
 
 ## 🔗 Connecting sources
 
@@ -85,7 +84,7 @@ On Windows the Sources list also has a **WSL fallback** row; see `wsl` under [Co
 <details>
 <summary><b>States, after connecting, and what turns a source on</b></summary>
 
-**States.** *Detected* (its login file or CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *Login required*, *Unavailable*, *Credit unavailable*, *No login found* / *No API key found* (*No Claude Code login found*), Claude's own reasons (e.g. *Mac blocked the Claude login*, *Can't reach Anthropic, retrying later…*), or *Error: …*.
+**States.** *Detected* (its CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *Login required*, *Unavailable*, *Credit unavailable*, *No login found* / *No API key found* (*claude not found*, *agy not found*, *gh not found*, *codex not found*), Claude's own reasons (e.g. *Claude CLI timed out, retrying later…*, *Couldn't read claude usage output*), or *Error: …*.
 
 **After connecting,** the card is the usual one (numbers first), in two groups, *Subscriptions* and *API credit*, with one more row at the bottom: *Sources · N connected* (and *· M new* when a found source is not connected yet) with **Manage**, which opens the list again; **Done** closes it. The list stays open until **Done**: Tern tells a plugin nothing when its card opens or closes, so the plugin cannot reset it when the card is closed and opened again. A connected source that has no numbers yet (checking, no subscription, an expired login) keeps a one-line row in its group, so it never just disappears. The bar picks a subscription by itself only once it has shown numbers.
 
@@ -100,11 +99,10 @@ Before a source is connected only these checks run: whether a file exists, and f
 
 | Source | Listed when | Searched |
 | - | - | - |
-| Claude | `~/.claude/.credentials.json` exists, or a `claude` binary is found | binaries: see *Binaries* below |
+| Claude | a `claude` binary is found | binaries: see *Binaries* below |
 | Antigravity | an `agy` binary is found | binaries |
 | Codex | a `codex` binary is found (with or without a login: without one, Codex answers *authentication required* and its section stays hidden; a login file, `$CODEX_HOME/auth.json`, default `~/.codex/auth.json`, only decides which copy is used when Windows and WSL both have one) | binaries |
-| Copilot | `~/.config/github-copilot/apps.json` or `hosts.json`, or `~/.config/gh/hosts.yml` exists | — |
-| Gemini | `~/.gemini/oauth_creds.json` exists | — |
+| Copilot | a `gh` binary is found | binaries |
 | Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`) |
 | Z.ai | `ZAI_API_KEY` or `Z_AI_API_KEY` is set | as Kimi (kv `zai_api_key`) |
 | MiniMax | `MINIMAX_CODE_API_KEY`, `MINIMAX_CODING_API_KEY` or `MINIMAX_API_KEY` is set | as Kimi (kv `minimax_api_key`) |
@@ -116,23 +114,21 @@ Before a source is connected only these checks run: whether a file exists, and f
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `SILICONFLOW_API_KEY`, `PPIO_API_KEY`, `NOVITA_API_KEY`, `AI_GATEWAY_API_KEY` (or an `extra_env` name) is set | as OpenGateway (kv `<id>_api_key`, e.g. `deepseek_api_key`) |
 | a config provider | one of its `env` names is set, or it has a `key_command` (*Configured (key command)*) | as OpenGateway (kv `<id>_api_key`) |
 
-*Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). A Claude Code whose login lives only in the macOS Keychain and whose `claude` binary is elsewhere is not listed: add `"claude"` to `enable`.
+*Binaries* are looked for in `~/.local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.local/share/mise/shims`, `~/.asdf/shims`, `~/Library/pnpm`, `~/.npm-global/bin`, every `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and Tern's `PATH` (results cached; *Refresh* looks again). When no `claude` CLI is found, the copy bundled with the Claude desktop app is used (newest version folder that has the binary), before the WSL fallback. On Windows, when the app's CLI reports a logout and WSL has `claude`, `claude` in WSL is used until *Refresh*, a reload or turning the WSL fallback off.
 
-**Per OS.** Everything that differs between systems sits in one `PLATFORM` section near the top of `aq_core.luau`.
+**Per OS.** Everything that differs between systems sits in one `PLATFORM` section near the top of `lib/core.luau`.
 
 | | macOS | Linux | Windows |
 | - | - | - | - |
 | Home directory | `$HOME` | `$HOME` | `%USERPROFILE%` (where the CLIs keep their files), else `%HOME%` |
 | `PATH` separator, program names | `:`, `name` | `:`, `name` | `;`, `name.exe`, `name.cmd`, `name.bat` |
 | Extra binary dirs (besides `PATH`) | the list above | the list above | `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, `%APPDATA%\npm` |
-| Claude login | `~/.claude/.credentials.json`, else the Keychain | `~/.claude/.credentials.json` | `%USERPROFILE%\.claude\.credentials.json` |
+| Claude desktop app (when no `claude` CLI is found, before WSL; on Windows WSL's `claude` takes over after a logout until *Refresh*, a reload or turning the WSL fallback off) | `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude` (newest version folder that has the binary) | — | `%APPDATA%\Claude\claude-code\<version>\<hash>\claude.exe` (newest version folder that has the binary) |
 | Codex | `$CODEX_HOME` or `~/.codex` | same | `%CODEX_HOME%` or `%USERPROFILE%\.codex` |
-| GitHub CLI `hosts.yml` | `~/.config/gh/hosts.yml` | `~/.config/gh/hosts.yml` | `%APPDATA%\GitHub CLI\hosts.yml`, then `~/.config/gh/hosts.yml` |
-| Copilot editor files, Gemini | `~/.config/github-copilot/*.json`, `~/.gemini/oauth_creds.json` | same | same paths under `%USERPROFILE%` (not confirmed on Windows) |
-| `wsl` setting (fallback to a WSL home for Claude, Gemini, `hosts.yml`, `agy`, Codex) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
+| `wsl` setting (fallback to WSL for `claude`, `agy`, `codex`, `gh`) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
 | Plugin data / `config.json` | see [Configuration](#%EF%B8%8F-configuration) | | |
 
-The macOS Keychain is only consulted on macOS. `key_files` entries may start with `~/` (on Windows also `~\`) or be absolute (`C:\...`, `C:/...` on Windows). Only macOS has the `security` command; on Linux and Windows every lookup is a plain existence check.
+`key_files` entries may start with `~/` (on Windows also `~\`) or be absolute (`C:\...`, `C:/...` on Windows).
 
 </details>
 
@@ -142,11 +138,10 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 
 | Source | Reads | Runs | Sends to (as) |
 | - | - | - | - |
-| Claude | `~/.claude/.credentials.json`, else the `Claude Code-credentials` item of the macOS login Keychain (`security … -w`; to find a login with no file or binary, `security` without `-w`, which prints no secret) | `security`; `realpath` for a login file Tern's bounded read refuses (usually a symlink) | `api.anthropic.com/api/oauth/usage`, every 5 min |
+| Claude | what `claude` prints (the plugin never reads Claude's credentials or Keychain; from `claude auth status` only `loggedIn` and `authMethod` are read) | `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, every 5 min, plus `claude auth status` when a run exits 0 with output but no usage lines, login-expired text or subscription banner (stops when logged out or without a subscription until *Refresh*, reload or Connect; with the [WSL fallback](#%EF%B8%8F-configuration) on and no `claude` in Windows, or the Claude app's CLI logged out, inside WSL through `wsl.exe`) | nothing (claude itself talks to Anthropic) |
 | Antigravity | what `agy` prints | `agy --print /usage --output-format text`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `agy` in Windows, inside WSL through `wsl.exe`) | nothing (agy itself talks to Google) |
 | Codex | what the app-server answers (the plugin never reads `~/.codex/auth.json`) | `codex app-server`, every 5 min, stopped after the answer (with the [WSL fallback](#%EF%B8%8F-configuration) on, inside WSL through `wsl.exe` when Windows has no Codex CLI, or only one without a login file while the WSL one has a login file). The CLI uses and **may renew its own login and writes its usual state under `~/.codex`** | nothing (the CLI talks to OpenAI) |
-| Copilot | `oauth_token` from `~/.config/github-copilot/apps.json` / `hosts.json`; else `~/.config/gh/hosts.yml`, else what `gh auth token --hostname github.com` prints (gh may refresh a near-expiry token of its own) | `gh auth token` (only when hosts.yml has a user but no token); `realpath` for a login file Tern's bounded read refuses (usually a symlink) | `api.github.com/copilot_internal/user`, identifying as **VS Code Copilot Chat** |
-| Gemini | `~/.gemini/oauth_creds.json` (`access_token`) | `realpath` if Tern's bounded read refuses that file (usually a symlink) | `cloudcode-pa.googleapis.com` (`loadCodeAssist`, `retrieveUserQuota`), identifying as **Gemini CLI** |
+| Copilot | what `gh` prints (the plugin never reads Copilot or `gh` tokens) | `gh api --hostname github.com /copilot_internal/user`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `gh` in Windows, inside WSL through `wsl.exe`) | nothing (gh itself talks to GitHub) |
 | Kimi / Z.ai / MiniMax | your API key ([key sources](#-where-keys-come-from-and-what-is-stored)) | its `key_command`, if you set one; `realpath` for a shell or key file Tern's bounded read refuses (usually a symlink) | `api.kimi.com`, `api.z.ai`, `api.minimax.io` |
 | Ollama Cloud / Synthetic / OpenCode Go | your API key, as Kimi | as Kimi | `ollama.com/api/balance`, `api.synthetic.new/v2/quotas`, `opencode.ai/zen/go/v1/usage`, every 5 min |
 | OpenGateway | your key | its `key_command`, if set; `realpath` as above | `apis.opengateway.ai/v1/credits`, every 2 min |
@@ -154,7 +149,7 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | your key | its `key_command`, if set; `realpath` as above | `api.deepseek.com`, `api.moonshot.cn`, `api.siliconflow.cn`, `api.ppio.com`, `api.novita.ai`, `ai-gateway.vercel.sh` (see [Credit providers](#-reference)), every 5 min |
 | a config provider | your key | its `key_command`, if set; `realpath` as above | the `url` you configured (host shown when connecting), every 5 min |
 
-Tokens and keys go only in request headers to the hosts above. They are never logged, shown, or written to disk by the plugin (see the next section for what is written). A login owned by another tool is only read; the plugin never writes or refreshes it (Codex's and gh's own renewals above are those tools' doing).
+The plugin does not read Claude, Copilot, or GitHub CLI OAuth tokens or the macOS Keychain; Claude, Antigravity, Codex, and Copilot are queried only by running their official CLIs. API keys go only in request headers to the hosts above. They are never logged, shown, or written to disk by the plugin (see the next section for what is written).
 
 ## 🔑 Where keys come from and what is stored
 
@@ -170,7 +165,7 @@ Tokens and keys go only in request headers to the hosts above. They are never lo
 
 Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic and OpenCode Go use a different order: `key_command` first, then for each variable name in turn Tern's environment, the shell files and `key_files`, and the kv `<id>_api_key` last. An earlier name wins wherever it is set.
 
-Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files, the Keychain or `gh` as listed above.
+Claude, Antigravity, Codex and GitHub Copilot are queried by running their official CLIs (`claude`, `agy`, `codex`, `gh`); the plugin never reads their tokens or Keychain items.
 
 **What the plugin writes** (plugin kv, a plain JSON file in Tern's data folder; `config.json` is only read):
 
@@ -181,12 +176,11 @@ Other tools' logins (Claude, Copilot, gh, Gemini) are read from their own files,
 | `polls` | per source: when it was last asked, when it is next due, and its last numbers (percentages, reset times, balances); for `key_command` runs only a time and what was run (the command's arguments from your config) |
 | `history` | the graph's points (one percentage per poll, 120 per source) |
 | `sub_seen` | which sources have shown numbers here |
-| `copilot_gh_none` | the GitHub CLI user plus a checksum of `hosts.yml` without its token lines, after Copilot said "no Copilot" for it |
 | `wsl_off`, `wsl_found` | `wsl_off`: `true` after **Turn off** on the WSL fallback row when `config.json` has `wsl` (absent: on); `wsl_found`: the WSL distro and home found by **Turn on** without a `wsl` setting |
 | `pin_sub`, `pin_api`, `display` | your bar picks and the Used / Left choice |
 | `order` | your order of the subscriptions and of the API credit providers: `{ sub = { ids }, api = { ids } }` (absent: the built-in order) |
 
-No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) is only available to a plugin's window half, while all reading and polling here happens in the host half (where your panes run), so keys are not stored at all, only looked up. Older versions' `disable_last` and `copilot_gh_keychain_failed` keys are deleted at load.
+No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) is only available to a plugin's window half, while all reading and polling here happens in the host half (where your panes run), so keys are not stored at all, only looked up. Older versions' `disable_last`, `copilot_gh_keychain_failed` and `copilot_gh_none` keys are deleted at load.
 
 ## 🧱 Widgets and views
 
@@ -195,7 +189,7 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/agents` — *Agent quota* | Every connected source in one widget; the hover card lists them all (also config providers) and holds the Sources list. |
 | `agent-quota/claude` — *Claude quota* | Claude 5h/7d usage. |
 | `agent-quota/agy` — *Antigravity (agy) quota* | agy pools. |
-| `agent-quota/codex`, `/copilot`, `/gemini`, `/kimi`, `/zai`, `/minimax`, `/ollama`, `/synthetic`, `/opencode-go` — *… quota* | That subscription's windows. |
+| `agent-quota/codex`, `/copilot`, `/kimi`, `/zai`, `/minimax`, `/ollama`, `/synthetic`, `/opencode-go` — *… quota* | That subscription's windows. |
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
@@ -203,12 +197,12 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 
 The quota widgets offer the `bar`, `ring`, `graph` and `text` styles; the credit widgets only `text`.
 
-A subscription widget reads `Not connected` until you connect it, then `Not detected` while its login or key is missing and `No usage yet` until it has numbers (Claude's says why instead when its last ask failed, e.g. `Mac blocked the Claude login`); a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
+A subscription widget reads `Not connected` until you connect it, then `Not detected` while its CLI or key is missing and `No usage yet` until it has numbers (Claude's says why instead when its last ask failed, e.g. `Claude CLI timed out, retrying later…`); a credit widget reads `Not connected`, then `Not detected` without a key. With nothing to show the combined widget reads `No agents` (its card still holds the Sources list).
 
 <details>
 <summary><b>How the block, hover card and bar behave</b></summary>
 
-The **Agent quota** block (palette) shows one card per source with a meter for each window, then the Sources card with the same buttons and the same Connect → Confirm step (first, when nothing is connected); `r` refreshes, and Tab or the *Used / Left* control switches the display. Claude also lists the server's per-model weekly limits. The hover cards show a gauge per window with its name and percentage above the left end, the reset countdown above the right end and a tick for how much of the window has elapsed, and scroll when taller than the window (Tern keeps 32 rows per card; past that a `+N more` row points to the block). Their header has a *Used* | *Left* switch and a refresh (round arrow) button, and stays in place while the rows scroll under it. A gauge's fill grows from the left when the card opens and moves from the old length to the new one on *Used* | *Left*; numbers that change while the card is open are drawn at once. In the *API credit* group a low or unusable balance is coloured on its amount (and gauge, when the provider reports a total), not on the provider's name. Cards only accept text rows, so `aq_view.luau` encodes the gauge in each row's tone and `styles.css` draws it.
+The **Agent quota** block (palette) shows one card per source with a meter for each window, then the Sources card with the same buttons and the same Connect → Confirm step (first, when nothing is connected); `r` refreshes, and Tab or the *Used / Left* control switches the display. Claude also lists the server's per-model weekly limits. The hover cards show a gauge per window with its name and percentage above the left end, the reset countdown above the right end and a tick for how much of the window has elapsed, and scroll when taller than the window (Tern keeps 32 rows per card; past that a `+N more` row points to the block). Their header has a *Used* | *Left* switch and a refresh (round arrow) button, and stays in place while the rows scroll under it. A gauge's fill grows from the left when the card opens and moves from the old length to the new one on *Used* | *Left*; numbers that change while the card is open are drawn at once. In the *API credit* group a low or unusable balance is coloured on its amount (and gauge, when the provider reports a total), not on the provider's name. Cards only accept text rows, so `lib/view.luau` encodes the gauge in each row's tone and `styles.css` draws it.
 
 The `graph` style keeps one point per poll, up to 120. The widget text names the fullest window that still has room, with its reset countdown (e.g. `81% 7d · 3d 5h`; in *Left* mode the number is what remains); an exhausted Claude window takes precedence. The combined widget shows two things only, one subscription and one API balance (`11% · $5.38` beside the subscription's logo); its gauge follows that subscription. In its hover card, click a subscription's title row or a provider's credit row to show that one; the pinned rows are the current picks, remembered per machine. Until you pick, the first subscription that has shown numbers and the first provider with money left are shown, both in your order (see **Order** below; by default the order of [Supported sources](#-supported-sources): Claude, else agy, else the others, and the built-in credit providers in the order of that table's API credit column, then your `providers`); a pick always wins over the order. When the sources need more than the 32 rows a card keeps, the sections other than the one in the bar fold to a single row (their fullest window), last first in the order shown, so each stays selectable.
 
@@ -216,7 +210,7 @@ The `graph` style keeps one point per poll, up to 120. The widget text names the
 
 **Old numbers.** Numbers older than 20 minutes (above every poll interval and its backoff ceiling of 15 minutes) show their age: `stale · 2h ago` on the card section, which is dimmed, `Last updated 2h ago.` in the block. The bar only dims them (a warning or error colour stays as it is) and leaves the age to the card. Older than 24 hours the bar shows `stale` in their place.
 
-**Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now, at most every 15 s (a source backing off after a rate limit or an outage is left alone; Claude waits only while rate limited).
+**Reloads.** The plugin remembers when each source was last asked and its last numbers (kv `polls`). After a reload (or a plugin edit with `tern plugin link`) it shows those numbers and asks each source only when its next poll is due, keeping any backoff. *Refresh* asks every source now, at most every 15 s, except credit providers and visible subscriptions that are backing off after a rate limit or an outage (Claude, Antigravity, and hidden subscriptions—such as those waiting on a 30-minute no-subscription check or without numbers yet—are still asked).
 
 </details>
 
@@ -260,17 +254,16 @@ The `graph` style keeps one point per poll, up to 120. The widget text names the
 }
 ```
 
-- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `gemini`, `kimi`, `zai`, `minimax`, `ollama`, `synthetic`, `opencode-go`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
+- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `kimi`, `zai`, `minimax`, `ollama`, `synthetic`, `opencode-go`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last for credit providers (for the API-key subscriptions, Kimi Code to OpenCode Go, the stored key comes after them). Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
-- `wsl` — Windows only: `{ "distro": "Ubuntu", "home": "/home/you" }`. When Windows has no login file for Claude, Gemini or the GitHub CLI (Copilot), the plugin also looks in that WSL home, read through `\\wsl.localhost\<distro>\…`: `.claude/.credentials.json`, `.gemini/oauth_creds.json` and `.config/gh/hosts.yml`. `agy` and Codex are found there too and run through `wsl.exe` (see below). A value that came from there is marked **WSL** on its card (`Claude · WSL`).
-  - The Sources list has a **WSL fallback** row (*On · <distro>* / *Off*) with **Turn off** / **Turn on**, so you need not edit `config.json` each time. Off stops all reads of the WSL path at once and drops the numbers and graph history of the sources whose numbers came from WSL. **Turn on** asks to **Confirm**. With a valid `wsl` setting the row is on by default, that setting is the one used, and Off is saved as kv `wsl_off`. Without one, the row is off; after **Confirm** the plugin tries these distro names, in order, under `\\wsl.localhost` (Windows cannot list that root): `Ubuntu`, `Ubuntu-24.04`, `Ubuntu-22.04`, `Ubuntu-20.04`, `Debian`, `kali-linux`, `openSUSE-Tumbleweed`, `openSUSE-Leap-15.6`, `archlinux`, `FedoraLinux-42`. It lists `/home` of each (which starts a stopped distro) and uses the one home that has one of the login files above, or `~/.codex/auth.json`, or `agy` in `~/.local/bin` (only checked to exist; kv `wsl_found`, forgotten by **Turn off**). Several or none are not guessed: set `wsl` here then. That probing happens only after Turn on + Confirm, never in a detection pass and never while it is off. On macOS and Linux there is no row, and the setting is ignored (noted in Tern's log at info level, so a config shared between machines is fine).
-  - The row sits below the source groups. It is not a source: no history is kept, and its state is per machine (kv). **Turn off** acts at once; **Turn on** asks to **Confirm**, as a Connect. With a valid `wsl` setting, **Confirm** says it reads the login files under `\\wsl.localhost\<distro>`, runs `agy` and `codex` there with `wsl.exe` when Windows has none, and may start that distro. Without one, it says it tries the usual distro names under `\\wsl.localhost`, may start a WSL distro, and checks whether login files exist there (they are not read yet); once on, `agy` and `codex` run there with `wsl.exe` when Windows has none. With several homes the row says *Several WSL homes found; set wsl in config.json*, with none *No WSL login found; set wsl in config.json if your distro has another name*, and stays off.
-  - The Windows files come first and are checked as before; the WSL path is not touched while the Windows file exists. For Claude it is also used when the Windows file has no usable token (expired or invalid). A WSL `hosts.yml` is used for its token only: `gh auth token` is not run for it.
-  - **Touching that path starts the distro if it is stopped**, and detection looks at it on every pass while the Windows file is missing. A source listed in `disable` never touches it. That is why it is off unless you turn it on (or give `wsl`). The only thing it runs inside WSL is `agy` and `codex` (below), through `wsl.exe`: `agy` when Windows has none, Codex by the rule in the next item; it finds distros and homes itself only after Turn on + Confirm without a `wsl` setting, by probing a few usual distro names.
-  - **`agy` and Codex**: when Windows has no `agy`, or no Codex CLI (one with a login file, `%USERPROFILE%\.codex\auth.json` or `%CODEX_HOME%`, wins over one without), and the fallback is on, the plugin looks for the CLI under the WSL home (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/bin`, `~/.nvm/versions/node/*/bin`; the folders are listed, which also finds a CLI that is a symlink, and nothing is run to find it) and runs it with `wsl.exe -d <distro> --cd ~ -e env PATH=<its folder>:<the usual folders>:<newest nvm bin>:<system folders> <cli> …` (no shell, so your shell startup files are not read: put the CLI in one of those folders). Its PATH is the CLI's own folder, those folders and the newest `~/.nvm` Node `bin`, then the system folders, so a Node CLI needs its `node` in one of them. Turn off stops a Codex that is running there; an `agy` run already started (at most 45 s) finishes on its own and its answer is dropped. For Codex a copy with `~/.codex/auth.json` in the WSL home is preferred to a Windows copy without a login (a `CODEX_HOME` set inside WSL is not read). `wsl.exe` runs as your distro's default user. The card is marked **WSL**; Turn off drops those numbers. As for any source, nothing runs until you connect it.
-  - Numbers belong to an account, not to a machine: this only matters when Windows has no login, or a different account from the one you use in WSL. The API-key sources are not looked up in WSL. The login files are only read; nothing is written or refreshed by the plugin (Codex run inside WSL may renew its own login there, as it may in Windows).
+- `wsl` — Windows only: `{ "distro": "Ubuntu", "home": "/home/you" }`. When Windows has no `claude` (or the Claude app's CLI is logged out), `agy`, `codex` or `gh` CLI (for Codex, a copy with a login file wins over one without), the plugin looks for the CLI in that WSL distro and runs it through `wsl.exe` (see below). A value that came from there is marked **WSL** on its card (`Claude · WSL`). Claude numbers from the Claude desktop app's bundled CLI are marked **App** (`Claude · App`, and `Connected · App` in the Sources list; `Connected · WSL` there for WSL); a standalone `claude` has no tag.
+  - The Sources list has a **WSL fallback** row (*On · <distro>* / *Off*) with **Turn off** / **Turn on**, so you need not edit `config.json` each time. Off stops all WSL lookups at once and drops the numbers and graph history of the sources whose numbers came from WSL. **Turn on** asks to **Confirm**. With a valid `wsl` setting the row is on by default, that setting is the one used, and Off is saved as kv `wsl_off`. Without one, the row is off; after **Confirm** the plugin tries these distro names, in order, under `\\wsl.localhost` (Windows cannot list that root): `Ubuntu`, `Ubuntu-24.04`, `Ubuntu-22.04`, `Ubuntu-20.04`, `Debian`, `kali-linux`, `openSUSE-Tumbleweed`, `openSUSE-Leap-15.6`, `archlinux`, `FedoraLinux-42`. It lists `/home` of each (which starts a stopped distro) and uses the one home that has `~/.claude/.credentials.json`, `~/.local/bin/claude`, `~/.config/gh/hosts.yml`, `~/.codex/auth.json`, or `~/.local/bin/agy` (existence check only, nothing is read; kv `wsl_found`, forgotten by **Turn off**). Several or none are not guessed: set `wsl` here then. That probing happens only after Turn on + Confirm, never in a detection pass and never while it is off. On macOS and Linux there is no row, and the setting is ignored (noted in Tern's log at info level, so a config shared between machines is fine).
+  - The row sits below the source groups. It is not a source: no history is kept, and its state is per machine (kv). **Turn off** acts at once; **Turn on** asks to **Confirm**, as a Connect. With a valid `wsl` setting, **Confirm** says it runs `claude`, `agy`, `codex` and `gh` under `\\wsl.localhost\<distro>` with `wsl.exe` when Windows has none, and may start that distro. Without one, it says it probes the usual distros under `\\wsl.localhost` (which may start one) to find a home with a CLI or login, and once on runs `claude`, `agy`, `codex` and `gh` there with `wsl.exe` when Windows has none. With several homes the row says *Several WSL homes found; set wsl in config.json*, with none *No WSL login found; set wsl in config.json if your distro has another name*, and stays off.
+  - **Touching `\\wsl.localhost\<distro>` starts the distro if it is stopped**, and detection looks there on every pass while the Windows binary is missing. A source listed in `disable` never touches it. That is why it is off unless you turn it on (or give `wsl`).
+  - **`claude`, `agy`, `codex` and `gh`**: when Windows has no binary (for Codex, one with a login file, `%USERPROFILE%\.codex\auth.json` or `%CODEX_HOME%`, wins over one without), and the fallback is on, the plugin looks for the CLI under the WSL home (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, `~/bin`, `~/.nvm/versions/node/*/bin`; for `gh` also the single file `/usr/bin/gh`) by listing those folders (which also finds symlinks; nothing is run to find it) and runs it with `wsl.exe -d <distro> --cd ~ -e env [TZ=UTC ]PATH=<its folder>:<the usual folders>:<newest nvm bin>:<system folders> <cli> …` (`TZ=UTC` for `claude`; no shell, so your shell startup files are not read). Turn off stops a Codex that is running there; a `claude`, `agy` or `gh` run already started finishes on its own and its answer is dropped. For Codex a copy with `~/.codex/auth.json` in the WSL home is preferred to a Windows copy without a login (a `CODEX_HOME` set inside WSL is not read). `wsl.exe` runs as your distro's default user. The card is marked **WSL**; Turn off drops those numbers. As for any source, nothing runs until you connect it.
+  - Numbers belong to an account, not to a machine: this only matters when Windows has no CLI, or a different account from the one you use in WSL. The API-key sources are not looked up in WSL. The plugin does not read any login file in WSL.
   - `distro` may use letters, digits, `.`, `_` and `-`, and must not start with `.`; `home` is an absolute Unix path (starts with `/`, no `..`, no backslash). An invalid value is skipped with a one-time warning; on macOS and Linux the setting is ignored (a note at info level in Tern's log, once per load).
 - `extra_env` — additional variable names per provider id; they are tried before the built-in names in every source.
 - `providers` — custom credit providers, shown in the combined widget and the block (no dedicated widget) once connected (or listed in `enable`):
@@ -311,7 +304,7 @@ Logos are optional and not included in this repository: they are other companies
 
 Detection re-runs every 3 minutes (no reload needed), and on *Refresh* (the card's round arrow, the block's `r`), so a CLI installed or signed in a moment ago appears; the 3-minute timer is not duplicated. A connected source that is not found is not polled. Before connecting, see [what each source needs](#-connecting-sources).
 
-- **Claude** (connected) — the credentials file or the `claude` binary; otherwise on macOS, `security find-generic-password -s "Claude Code-credentials"` (no `-w`). The token comes from the file first, then the Keychain.
+- **Claude** (connected) — a `claude` binary is found (locally, or in WSL with the WSL fallback on). When no `claude` CLI is found, the copy bundled with the Claude desktop app is used (newest version folder that has the binary), before the WSL fallback. On Windows, when the app's CLI reports a logout and WSL has `claude`, `claude` in WSL is used until *Refresh*, a reload or turning the WSL fallback off. Usage is read from `claude -p /usage --no-session-persistence --setting-sources= --output-format text` with `TZ=UTC`, so reset times are printed and parsed in UTC (any other label falls back to the raw text). A run that exits 0 with output but no usage lines, no login-expired text and no subscription banner is checked with `claude auth status` (only `loggedIn` and `authMethod` are read) to tell a logout from a non-subscription login. When `claude` reports a logged-out state or no subscription, automatic polling stops until *Refresh*, a plugin reload or Connect.
 - **Credit providers** (connected) — an API key is found ([order](#-where-keys-come-from-and-what-is-stored)).
 
 ### Limits of Tern's host environment
@@ -323,15 +316,14 @@ The plugin runs in Tern's daemon, which may not have your shell's environment (s
 <details>
 <summary><b>Subscriptions: credentials and endpoints</b></summary>
 
-Each one is an entry in `SUB_PROVIDERS` in `aq_subs.luau` (id, name, logo, detection, fetch, parser), plus a line in the Sources list (`sources.list` in `aq_view.luau`) saying what Connect does; polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`), its place in the order (its place in `SUB_PROVIDERS`; after the sources of an order saved before it existed, until the user moves it) and the graph history are generic. When a login has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again; Gemini keeps its earlier numbers, marked (as does Claude), the others drop them.
+Each one is an entry in `SUB_PROVIDERS` in `lib/subs.luau` (id, name, logo, detection, fetch, parser), plus a line in the Sources list (`sources.list` in `lib/view.luau`) saying what Connect does; polling (every 5 min, doubling up to 15 min on 429/5xx/network errors), the card section, the block card, the bar pick (`pin-sub-<id>`), its place in the order (its place in `SUB_PROVIDERS`; after the sources of an order saved before it existed, until the user moves it) and the graph history are generic. When a login has expired the source shows *Login expired* (*Key rejected* for an API key) until that tool signs in again; Claude keeps its earlier numbers, marked, while the registry sources drop them.
 
-Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT login) means *Login required*, "failed to fetch" is a passing failure (a 401 inside it means *Login expired*). An answer that normally means "no subscription" (Copilot 403/404, a non-zero MiniMax status) counts as a failure for a source that has answered before. When Copilot answers "no Copilot" to the GitHub CLI's token, the plugin remembers that (kv `copilot_gh_none`) and does not ask gh or send that token again until *Refresh* or a change to `hosts.yml`. When `gh auth token` fails (not signed in, timed out), gh is not asked again until *Refresh*; earlier numbers stay. An editor-plugin token rejected with 401 falls back to the GitHub CLI's.
+Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT login) means *Login required*, "failed to fetch" is a passing failure (a 401 inside it means *Login expired*). Copilot runs `gh api --hostname github.com /copilot_internal/user`: HTTP 401 or a not-logged-in message means *Login expired*, HTTP 403/404 means no Copilot (or a failure after earlier numbers), and HTTP 429, a 403 that mentions a rate limit, 5xx, network errors or timeouts back off. An answer that normally means "no subscription" (Copilot 403/404, a non-zero MiniMax status) counts as a failure for a source that has answered before.
 
 | Source | Credential | Asks |
 | - | - | - |
 | Codex | none read by the plugin: `codex app-server` (stdio JSON-RPC: `initialize`, `account/rateLimits/read`) uses the CLI's own login; stopped after the answer (20 s limit; also on unload and Disconnect) | the Codex CLI, which calls OpenAI |
-| GitHub Copilot | `oauth_token` from the editor plugins' files, else gh's `hosts.yml`, else `gh auth token --hostname github.com` | `GET https://api.github.com/copilot_internal/user` |
-| Gemini CLI | `access_token` while unexpired (Gemini CLI renews it while it runs) | `POST https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`, `…:retrieveUserQuota` |
+| GitHub Copilot | none read by the plugin: `gh api --hostname github.com /copilot_internal/user` uses the GitHub CLI's own login | the GitHub CLI (`gh`), which calls GitHub |
 | Kimi Code | the API key | `GET https://api.kimi.com/coding/v1/usages` |
 | Z.ai GLM Coding Plan | the API key | `GET https://api.z.ai/api/monitor/usage/quota/limit` |
 | MiniMax Coding/Token Plan | the API key | `GET https://api.minimax.io/v1/token_plan/remains` |
@@ -388,17 +380,17 @@ Also left out on purpose: **xAI** (its balance needs a management key and a team
 <details>
 <summary><b>Adding a built-in provider</b></summary>
 
-1. In `aq_credit.luau` (section *Credit providers (registry)*), write a parser `function(body: any): (CreditFields?, string?)` that returns `{ balance = …, total = …, used = …, status = …, limit = …, note = …, currency = … }` (at least `balance` or `used`; `currency` is `"CNY"` or nil for USD) or `nil, "what was missing"`.
-2. Add the id to `gate.credit_ids` in `aq_core.luau` (without it a new id in `enable` turns every source off, as an unknown entry). In `aq_credit.luau`, add an entry to `BUILTIN_PROVIDERS`: `id`, `name`, `icon` (a Tern icon name), `env`, `endpoints = { { url = …, parse = … } }` (later endpoints are tried on 401/403), `header`, `scheme`, `poll_ms`, and optionally `widget` (an id for a dedicated widget).
+1. In `lib/credit.luau` (section *Credit providers (registry)*), write a parser `function(body: any): (CreditFields?, string?)` that returns `{ balance = …, total = …, used = …, status = …, limit = …, note = …, currency = … }` (at least `balance` or `used`; `currency` is `"CNY"` or nil for USD) or `nil, "what was missing"`.
+2. Add the id to `gate.credit_ids` in `lib/core.luau` (without it a new id in `enable` turns every source off, as an unknown entry). In `lib/credit.luau`, add an entry to `BUILTIN_PROVIDERS`: `id`, `name`, `icon` (a Tern icon name), `env`, `endpoints = { { url = …, parse = … } }` (later endpoints are tried on 401/403), `header`, `scheme`, `poll_ms`, and optionally `widget` (an id for a dedicated widget).
 
-Detection, polling, backoff, error de-duplication and rendering are shared. Lua allows 200 top-level locals per function, and each module (`aq_*.luau`) has its own (`aq_subs.luau` and `aq_view.luau` use the most, about 90 and 80), so put new code in the module of its area; if a module nears the limit, put the code in fields of existing tables. The modules never `require` each other: `host.luau` requires each one once and they share values through the table they are all called with. Only add providers whose balance endpoint is publicly documented.
+Detection, polling, backoff, error de-duplication and rendering are shared. Lua allows 200 top-level locals per function, and each module (`lib/*.luau`) has its own (`lib/subs.luau` and `lib/view.luau` use the most, about 90 and 80), so put new code in the module of its area; if a module nears the limit, put the code in fields of existing tables. The modules never `require` each other: `host.luau` requires each one once and they share values through the table they are all called with. Only add providers whose balance endpoint is publicly documented.
 
 </details>
 
 ## ⚠️ Disclaimer
 
 - This is an unofficial, community project. It is not affiliated with, endorsed by, or sponsored by Tern, Anthropic, Google, OpenAI, GitHub, or any other provider mentioned here. All product names and trademarks belong to their owners.
-- Several sources are read through undocumented endpoints or by reusing another tool's login. They can change or break at any time.
+- Several sources are read through undocumented endpoints or by running a vendor's CLI. They can change or break at any time.
 - Using them may be restricted by a provider's terms of service, and could lead to rate limits or account restrictions. Check the terms yourself before enabling a source.
 - Numbers shown may be delayed or wrong. Rely on the provider's own dashboard for billing and limits.
 - The code in this repository was written entirely by LLMs (AI coding agents) under human direction, and its reviews were done by LLMs too. Read it before you run it.

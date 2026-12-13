@@ -1,5 +1,5 @@
 --!strict
--- aq_view.luau: widget rendering, hover card, Sources list and ordering; part of the host half, required once by host.luau.
+-- lib/view.luau: widget rendering, hover card, Sources list and ordering; part of the host half, required once by host.luau.
 type ClaudeWindow = {
 	used_pct: number,
 	resets_at_ms: number?,
@@ -16,8 +16,8 @@ type ClaudeSample = {
 	seven_day: ClaudeWindow?,
 	scoped: { ScopedWindow }?,
 	observed_ms: number,
-	wsl: boolean?, -- the login came from the WSL home (`wsl` in config.json)
-	refused: boolean?, -- with `expired`: the server refused the token (HTTP 401/403), not a local check
+	wsl: boolean?, -- the numbers came from `claude` run inside WSL
+	app: boolean?, -- the numbers came from the `claude` bundled with the Claude desktop app
 }
 type AgyEntry = {
 	pool: string,
@@ -75,14 +75,14 @@ type CreditProvider = {
 	poll_ms: number,
 	widget: string?, -- id of its own widget, registered at load
 }
-type Window = { label: string, used_pct: number?, resets_at_ms: number?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
+type Window = { label: string, used_pct: number?, resets_at_ms: number?, resets_at_raw: string?, status: string?, blocking: boolean?, len_ms: number?, side: boolean? }
 type SubSample = {
 	ok: boolean,
 	expired: boolean?, -- the login expired; with `ok`, the windows are the last good ones
 	windows: { Window },
 	blocked: boolean?, -- the vendor reports that ordinary usage is not allowed right now
 	plan: string?,
-	wsl: boolean?, -- the login file came from the WSL home (`wsl` in config.json)
+	wsl: boolean?, -- the numbers came from a CLI run inside WSL
 	stale: boolean?, -- the last refresh failed; these are the earlier numbers
 	observed_ms: number,
 }
@@ -91,11 +91,10 @@ type SubOutcome = {
 	windows: { Window }?,
 	blocked: boolean?,
 	plan: string?,
-	wsl: boolean?, -- the login file came from the WSL home
+	wsl: boolean?, -- the numbers came from a CLI run inside WSL
 	err: string?,
 	transient: boolean?,
 	soft: boolean?, -- a "none" that may be a passing failure: an error instead when the source has answered before
-	remember: string?, -- Copilot: the hosts.yml signature to remember with a "none" (see copilot_gh_token)
 }
 type SubProvider = {
 	id: string, -- pin id (`pin-sub-<id>`), history id, widget id, block card key
@@ -107,7 +106,6 @@ type SubProvider = {
 	fetch: (key: string?, done: (SubOutcome) -> ()) -> (),
 	parse: (body: any) -> SubOutcome, -- the vendor's answer (decoded JSON) to an outcome
 	login_hint: string,
-	stale_ok: boolean?, -- keep showing the last good numbers while the login is expired
 }
 return function(env: any)
 local clamp, credit_state, cut_bytes, decode_json_safe, detected, format_countdown, gate, kv_get, kv_set, latest, now_epoch_ms, PLATFORM = env.clamp, env.credit_state, env.cut_bytes, env.decode_json_safe, env.detected, env.format_countdown, env.gate, env.kv_get, env.kv_set, env.latest, env.now_epoch_ms, env.PLATFORM
@@ -140,17 +138,22 @@ local WINDOW_MS: { [string]: number } = { ["5h"] = 5 * 3600 * 1000, ["7d"] = 7 *
 -- `blocking`: once exhausted it stops the whole source (Claude), unlike one spent pool among several (agy).
 -- `side`: shown as a row but never the headline while another window exists (Synthetic's Search 1h).
 
+-- Where the Claude numbers came from, for the tag: "WSL", "App" (the desktop app's CLI) or nil.
+local function claude_origin(c: ClaudeSample): string?
+	return if c.wsl then "WSL" elseif c.app then "App" else nil
+end
+
 local function claude_windows(c: ClaudeSample): { Window }
 	local out: { Window } = {}
 	if c.five_hour then
-		table.insert(out, { label = "5h", used_pct = c.five_hour.used_pct, resets_at_ms = c.five_hour.resets_at_ms, blocking = true, len_ms = WINDOW_MS["5h"] })
+		table.insert(out, { label = "5h", used_pct = c.five_hour.used_pct, resets_at_ms = c.five_hour.resets_at_ms, resets_at_raw = c.five_hour.resets_at_raw, blocking = true, len_ms = WINDOW_MS["5h"] })
 	end
 	if c.seven_day then
-		table.insert(out, { label = "7d", used_pct = c.seven_day.used_pct, resets_at_ms = c.seven_day.resets_at_ms, blocking = true, len_ms = WINDOW_MS["7d"] })
+		table.insert(out, { label = "7d", used_pct = c.seven_day.used_pct, resets_at_ms = c.seven_day.resets_at_ms, resets_at_raw = c.seven_day.resets_at_raw, blocking = true, len_ms = WINDOW_MS["7d"] })
 	end
 	-- A spent model limit leaves the other models usable, so these never block.
 	for _, m in ipairs(c.scoped or {}) do
-		table.insert(out, { label = m.name .. " 7d", used_pct = m.window.used_pct, resets_at_ms = m.window.resets_at_ms, len_ms = WINDOW_MS["7d"] })
+		table.insert(out, { label = m.name .. " 7d", used_pct = m.window.used_pct, resets_at_ms = m.window.resets_at_ms, resets_at_raw = m.window.resets_at_raw, len_ms = WINDOW_MS["7d"] })
 	end
 	return out
 end
@@ -237,7 +240,7 @@ local function head_row(name: string, logo: string?): WidgetCardRow
 	return { label = name, text = " ", tone = if logo then "head logo-" .. logo else "head" }
 end
 
--- `tag` marks where the numbers came from ("WSL"), after the name.
+-- `tag` marks where the numbers came from ("WSL", "App"), after the name.
 local function window_rows(source: string, windows: { Window }, now_ms: number, logo: string?, tag: string?): { WidgetCardRow }
 	local rows: { WidgetCardRow } = { head_row(if tag then source .. " · " .. tag else source, logo or string.lower(source)) }
 	for _, w in ipairs(windows) do
@@ -245,9 +248,10 @@ local function window_rows(source: string, windows: { Window }, now_ms: number, 
 			table.insert(rows, { label = w.label, text = w.status, tone = "muted" })
 		else
 			local cd = format_countdown(w.resets_at_ms, now_ms)
+			local reset_text = if cd then "Resets in " .. cd elseif w.resets_at_raw then "Resets " .. cut_bytes(w.resets_at_raw, 36) else " "
 			table.insert(rows, {
 				label = w.label .. " · " .. format_pct_text(w.used_pct :: number),
-				text = if cd then "Resets in " .. cd else " ",
+				text = reset_text,
 				tone = gauge_tone(w.used_pct :: number, pace_pct(w, now_ms)),
 			})
 		end
@@ -255,23 +259,14 @@ local function window_rows(source: string, windows: { Window }, now_ms: number, 
 	return rows
 end
 
--- `problem`: a failure that needs the user (sources.claude_problem with a hint) or a rate limit (its retry time),
--- noted under earlier numbers in `tone`. A rate limit is noted under "Login expired" too.
+-- `problem`: Claude CLI failure worded by sources.claude_problem, noted under earlier numbers in `tone`.
 local function claude_rows(c: ClaudeSample, now_ms: number, problem: string?, tone: string?): { WidgetCardRow }
-	local retry: WidgetCardRow? = if c.expired and problem and tone == "muted" then { label = problem, text = " ", tone = "muted" } else nil
 	if not c.ok then
-		local rows: { WidgetCardRow } = { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
-		if retry then
-			table.insert(rows, retry)
-		end
-		return rows
+		return { { label = "Claude", text = if c.expired then "Login expired" else "Unavailable", tone = "warn logo-claude" } }
 	end
-	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, if c.wsl then "WSL" else nil)
+	local rows = window_rows("Claude", claude_windows(c), now_ms, nil, claude_origin(c))
 	if c.expired then
 		table.insert(rows, { label = "Login expired", text = "showing earlier numbers", tone = "warn" })
-		if retry then
-			table.insert(rows, retry)
-		end
 	elseif problem then
 		table.insert(rows, { label = problem, text = "showing earlier numbers", tone = tone or "warn" })
 	end
@@ -798,10 +793,7 @@ local function shown_sub(): string?
 	local c = latest.claude
 	for _, id in ipairs(order.get("sub")) do
 		if id == "claude" then
-			-- A Keychain failure, no answer, a rate limit or a server error can leave no sample, but the bar says it
-			-- (render_agents, with sources.claude_problem's text), as for an expired login.
-			local k = rt.last_claude_err or ""
-			local problem = c == nil and (string.sub(k, 1, 9) == "keychain_" or k == "net" or k == "http_429" or string.match(k, "^http_5%d%d$") ~= nil)
+			local problem = c == nil and rt.last_claude_err ~= nil
 			if detected.claude and ((c and c.ok) or ((c or problem) and subs_cfg.seen.claude)) then
 				return "claude"
 			end
@@ -925,11 +917,10 @@ local sources: {
 	api_logo: (p: CreditProvider?) -> boolean,
 } = {
 	list = {
-		{ id = "claude", name = "Claude", logo = "claude", does = "Reads Claude Code's login (~/.claude/.credentials.json, else the login saved in macOS (Keychain)) and sends its token to api.anthropic.com every 5 min." },
+		{ id = "claude", name = "Claude", logo = "claude", does = "Runs `claude -p /usage` every 5 min, plus `claude auth status` when a run shows no usage, and reads what they print (uses the Claude app's bundled CLI if none found; else WSL). Sends nothing itself." },
 		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
 		{ id = "codex", name = "Codex", logo = "openai-codex", does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login)." },
-		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Reads the Copilot editor login or `gh auth token` and sends it to api.github.com as VS Code Copilot Chat every 5 min." },
-		{ id = "gemini", name = "Gemini", logo = "gemini", does = "Reads ~/.gemini/oauth_creds.json and sends its token to cloudcode-pa.googleapis.com as Gemini CLI every 5 min." },
+		{ id = "copilot", name = "Copilot", logo = "github-copilot", does = "Runs `gh api /copilot_internal/user` every 5 min and reads its output (in WSL through wsl.exe when Windows has no gh). The plugin sends nothing itself." },
 		{ id = "kimi", name = "Kimi Code", logo = "kimi-code", does = "Sends your Kimi API key (environment, shell files, key_files, key_command or kv) to api.kimi.com every 5 min." },
 		{ id = "zai", name = "Z.ai", logo = "zai", does = "Sends your Z.ai API key (environment, shell files, key_files, key_command or kv) to api.z.ai every 5 min." },
 		{ id = "minimax", name = "MiniMax", logo = "minimax-code", does = "Sends your MiniMax API key (environment, shell files, key_files, key_command or kv) to api.minimax.io every 5 min." },
@@ -962,29 +953,22 @@ local sources: {
 	block = function(_n: number): Node
 		return tern.ui.node("col", {}, {})
 	end,
-	-- Claude's last failed ask, worded for the card, block, bar widget and Sources list: (text, tone, hint). A hint
-	-- (what to do) marks a failure that needs the user, shown also over earlier numbers; the others retry by
-	-- themselves. nil for no failure, an expired login (its sample says so) and failures without their own text.
+	-- Claude's last failed ask, worded for the card, block, bar widget and Sources list: (text, tone, hint).
+	-- nil for no failure and failures without their own text.
 	claude_problem = function(): (string?, string?, string?)
 		local k = rt.last_claude_err
-		if k == "keychain_denied" then
-			return "Mac blocked the Claude login", "warn", "Click Allow when your Mac asks, then refresh."
-		elseif k == "keychain_timeout" then
-			return "Mac's prompt went unanswered", "warn", "Click Allow within 10 s, then refresh."
-		elseif k == "keychain_bad" or k == "keychain_run" or k == "keychain_error" then
-			return "Couldn't read the Claude login", "warn", "Refresh to try again."
-		elseif k == "http_429" then
-			-- Refresh waits too (refresh_now), so say when the next ask goes out (muted: also shown over earlier numbers).
-			local wait = polls.wait("claude")
-			if wait > 0 then
-				local now_ms = now_epoch_ms()
-				return "Rate limited, retrying in " .. tostring(format_countdown(now_ms + wait + 59999, now_ms)), "muted", nil
-			end
-			return "Rate limited, retrying…", "muted", nil
-		elseif k == "net" then
-			return "Can't reach Anthropic, retrying later…", "warn", nil
-		elseif k and string.match(k, "^http_5%d%d$") then
-			return "Anthropic server error (HTTP " .. string.sub(k, 6) .. "), retrying later…", "warn", nil
+		if k == "timeout" then
+			return "Claude CLI timed out, retrying later…", "warn", nil
+		elseif k == "spawn" then
+			return "Couldn't run claude CLI", "warn", nil
+		elseif k == "parse" then
+			return "Couldn't read claude usage output", "warn", nil
+		elseif k == "auth" then
+			return "Login expired", "warn", "Sign in to Claude Code and press Refresh."
+		elseif k == "no_sub" then
+			return "Claude subscription required", "warn", "Sign in to Claude Code and press Refresh."
+		elseif k and string.sub(k, 1, 5) == "exit_" then
+			return "Claude CLI failed (exit " .. string.sub(k, 6) .. "), retrying later…", "warn", nil
 		end
 		return nil, nil, nil
 	end,
@@ -1074,14 +1058,15 @@ do
 	local function connected_status(id: string): (string, string?)
 		if id == "claude" then
 			local c = latest.claude
-			local problem, problem_tone, hint = sources.claude_problem()
+			local problem, problem_tone = sources.claude_problem()
 			if c and c.ok then
 				if c.expired then
 					return "Login expired", "warn"
-				elseif problem and hint then
-					return problem, "warn"
+				elseif problem then
+					return problem, problem_tone or "warn"
 				end
-				return "Connected", "ok"
+				local origin = claude_origin(c)
+				return if origin then "Connected · " .. origin else "Connected", "ok"
 			elseif c then
 				return if c.expired then "Login expired" else "Unavailable", "warn"
 			elseif problem then
@@ -1089,7 +1074,7 @@ do
 			elseif rt.last_claude_err then
 				return "Error: " .. tostring(rt.last_claude_msg), "warn"
 			end
-			return if detected.claude then "Checking…" else "No Claude Code login found", if detected.claude then "muted" else "warn"
+			return if detected.claude then "Checking…" else "claude not found", if detected.claude then "muted" else "warn"
 		elseif id == "agy" then
 			if not detected.agy then
 				return "agy not found", "warn"
@@ -1115,7 +1100,14 @@ do
 		local p = sub_by_id[id]
 		local st = sub_state[id]
 		if not st then
-			return if p and p.env then "No API key found" else "No login found", "warn"
+			if p and p.env then
+				return "No API key found", "warn"
+			elseif id == "copilot" then
+				return "gh not found", "warn"
+			elseif id == "codex" then
+				return "codex not found", "warn"
+			end
+			return "No login found", "warn"
 		end
 		local smp = st.sample
 		if smp and smp.ok then
@@ -1270,8 +1262,8 @@ do
 				table.insert(rows, {
 					id = "src-wsl-ask",
 					label = if rt.wsl_configured ~= nil
-						then clip("Reads the login files under \\\\wsl.localhost\\" .. (rt.wsl_cfg_distro or "") .. " and runs agy and codex there with wsl.exe when Windows has none; this may start that distro.")
-						else "Tries the usual distro names under \\\\wsl.localhost, may start a WSL distro, and checks whether login files exist there. Once on, agy and codex run there with wsl.exe when Windows has none.",
+						then clip("Runs claude, agy, codex and gh under \\\\wsl.localhost\\" .. (rt.wsl_cfg_distro or "") .. " with wsl.exe when Windows has none; this may start that distro.")
+						else "Probes the usual distros under \\\\wsl.localhost (may start one) to find a home with a CLI or login. Once on, claude, agy, codex and gh run there with wsl.exe when Windows has none.",
 					text = " ",
 					tone = "src-ask",
 					actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
@@ -1344,17 +1336,22 @@ local function render_agents(): WidgetView?
 
 	local c = latest.claude
 	local claude_section: { WidgetCardRow } = {}
-	local claude_problem, claude_tone, claude_hint = sources.claude_problem()
+	local claude_problem, claude_tone = sources.claude_problem()
 	if c then
-		local noted = if claude_hint or claude_tone == "muted" then claude_problem else nil
-		claude_section = claude_rows(c, now_ms, noted, claude_tone)
+		claude_section = claude_rows(c, now_ms, claude_problem, claude_tone)
 	elseif detected.claude then
 		local text = claude_problem or (if rt.last_claude_err then "Couldn't fetch usage" else "Fetching usage…")
 		local tone = claude_tone or (if rt.last_claude_err then "warn" else "muted")
 		claude_section = { { label = "Claude", text = text, tone = tone .. " logo-claude" } }
 	end
 	if #claude_section > 0 then
-		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok and c.wsl then "WSL" else nil })
+		local note: string?, note_tone: string? = nil, nil
+		if c and c.ok and c.expired then
+			note, note_tone = "Login expired", "warn"
+		elseif c and c.ok and claude_problem then
+			note, note_tone = "Refresh failed", "warn"
+		end
+		table.insert(sections, { id = "claude", name = "Claude", logo = "claude", rows = claude_section, windows = if c and c.ok then claude_windows(c) else {}, note = note, note_tone = note_tone, observed = if c and c.ok then c.observed_ms else nil, tag = if c and c.ok then claude_origin(c) else nil })
 	end
 
 	local a = latest.agy
@@ -1482,24 +1479,19 @@ local function render_agents(): WidgetView?
 		icon = "app-claude"
 		if c and c.ok then
 			windows = claude_windows(c)
-			-- A Keychain refusal keeps the numbers (the login may still be good) in the warning tone.
-			failed = c.expired or claude_hint ~= nil
+			failed = c.expired
 		elseif c then
 			failed = true
 			table.insert(parts, if c.expired then "Login expired" else "Unavailable")
 		else
-			-- Short texts here (the card, block and Sources list word them in full); a blip that retries by itself
-			-- (no network, a server error, a rate limit) stays muted, a Keychain failure warns.
 			local k = rt.last_claude_err or ""
-			local keychain = string.sub(k, 1, 9) == "keychain_"
-			local short = if k == "net" then "Offline"
-				elseif k == "http_429" then "Rate limited"
-				elseif string.match(k, "^http_5%d%d$") then "Server error"
-				elseif k == "keychain_denied" then "Mac blocked login"
-				elseif k == "keychain_timeout" then "No answer"
-				elseif keychain then "Login unreadable"
+			local short = if k == "timeout" then "Timed out"
+				elseif k == "spawn" then "CLI error"
+				elseif k == "parse" then "Parse error"
+				elseif k == "no_sub" then "No subscription"
+				elseif string.sub(k, 1, 5) == "exit_" then "CLI error"
 				else nil
-			failed = claude_tone == "warn" and (keychain or short == nil)
+			failed = claude_tone == "warn" and (short == nil or k == "no_sub")
 			table.insert(parts, short or claude_problem or "…")
 		end
 	elseif sub == "agy" then
@@ -1626,7 +1618,7 @@ local function render_claude(): WidgetView?
 		return { text = if gate.on.claude then "Not detected" else "Not connected", icon = "provider-anthropic", tone = "muted" }
 	end
 	local c = latest.claude
-	local problem, problem_tone, hint = sources.claude_problem()
+	local problem, problem_tone = sources.claude_problem()
 	-- Detected, but no answer yet (the first ask failed, or is still on its way).
 	if not c then
 		return { text = problem or "No usage yet", icon = "provider-anthropic", tone = problem_tone or "muted" }
@@ -1642,9 +1634,8 @@ local function render_claude(): WidgetView?
 			card = rows,
 		}
 	end
-	local noted = if hint or problem_tone == "muted" then problem else nil
-	local view = quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms, noted, problem_tone))
-	if (c.expired or hint ~= nil) and not view.tone then
+	local view = quota_view("claude", "provider-anthropic", claude_windows(c), claude_rows(c, now_ms, problem, problem_tone))
+	if c.expired and not view.tone then
 		view.tone = "warn"
 	end
 	return view
@@ -1709,7 +1700,7 @@ end
 
 env.on_samples = record_history
 
-env.agy_windows, env.any_detected, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_usable, env.format_pct_text, env.history, env.order, env.pace_pct, env.PIN_API_KEY, env.PIN_SUB_KEY = agy_windows, any_detected, claude_windows, credit_figures, credit_healthy, credit_usable, format_pct_text, history, order, pace_pct, PIN_API_KEY, PIN_SUB_KEY
+env.agy_windows, env.any_detected, env.claude_origin, env.claude_windows, env.credit_figures, env.credit_healthy, env.credit_usable, env.format_pct_text, env.history, env.order, env.pace_pct, env.PIN_API_KEY, env.PIN_SUB_KEY = agy_windows, any_detected, claude_origin, claude_windows, credit_figures, credit_healthy, credit_usable, format_pct_text, history, order, pace_pct, PIN_API_KEY, PIN_SUB_KEY
 env.read_pin, env.render_agents, env.render_agy, env.render_claude, env.render_credit, env.render_sub, env.save_history, env.set_pin, env.shown_api, env.shown_pct, env.shown_sub, env.sources = read_pin, render_agents, render_agy, render_claude, render_credit, render_sub, save_history, set_pin, shown_api, shown_pct, shown_sub, sources
 env.sub_expired_text = sub_expired_text
 end
