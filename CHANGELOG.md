@@ -2,11 +2,15 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.12.2] - 2026-12-18
 
 ### Fixed
 
-- Tern 0.9.55 and later: the hover card's header was see-through, so rows scrolled visibly behind it. It used `--pop-bg`, which Tern removed; it now uses `--bg-6`, Tern's opaque floating face, and keeps `--pop-bg` for Tern 0.9.54 and earlier, which have no `--bg-6`. Tern 0.9.55 and 0.9.56 have neither, so the header stays see-through there.
+- Tern 0.9.55 and later: the hover card's header was see-through, so rows scrolled visibly behind it. It used `--pop-bg`, which Tern removed; it now uses `--bg-6`, Tern's opaque floating face, and keeps `--pop-bg` for Tern 0.9.54 and earlier, which have no `--bg-6`. Tern 0.9.55 and 0.9.56 have neither, so the header stays see-through there. The header rule also outranks an attached host's older copy of this plugin's styles, which would otherwise make it see-through again.
+
+### Changed
+
+- README: the Install section names the Tern versions the plugin is meant for (0.9.57 or later).
 
 ## [0.12.1] - 2026-12-13
 
@@ -277,7 +281,8 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
-[0.12.1]: https://github.com/ohmy-july/tern-agent-quota/compare/11200f0...HEAD
+[0.12.2]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.1...v0.12.2
+[0.12.1]: https://github.com/ohmy-july/tern-agent-quota/compare/11200f0...v0.12.1
 [0.12.0]: https://github.com/ohmy-july/tern-agent-quota/compare/5cd237d...11200f0
 [0.11.5]: https://github.com/ohmy-july/tern-agent-quota/compare/632eafd...5cd237d
 [0.11.4]: https://github.com/ohmy-july/tern-agent-quota/compare/2a06e2b...ef62e66
