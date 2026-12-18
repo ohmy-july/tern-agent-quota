@@ -63,9 +63,9 @@
  * old length to the new one on Used | Left (the old length is always 100% less the new one). Tern rebuilds every row
  * whenever anything in the card changes, each countdown minute included, so a transition on a row never starts and an
  * animation on it would replay each time. Only the card itself stays: it animates the layer widths, and the rows
- * inherit them (a custom property set in keyframes does not reach them). Tern's own card backgrounds are plain colours,
- * so the widths do nothing to the card. A theme that rewrites the card's `background` resets them; `aq-hold` puts them
-   back, since a filling animation outranks such a rule. */
+ * inherit them (a custom property set in keyframes does not reach them). Tern's own card background is a plain colour
+ * with no image layers (its glass is a backdrop filter), so the widths do nothing to the card. A theme that rewrites
+ * the card's `background` resets them; `aq-hold` puts them back, since a filling animation outranks such a rule. */
 .wgc[data-widget^='agent-quota/'] {
 	background-size: 0% 100%, 0% 100%, 0% 100%, 100% 100%, 0% 100%;
 }
@@ -438,15 +438,17 @@
 
 /* The header stays while a long card scrolls. The Used | Left row has to stick with it, and a sticky row cannot
    leave its own container: the rows start at the card's top, under the header, with a spacer of its height. The
-   card stays the only scroller, since one around the rows would clip the header buttons. */
-.wgc[data-widget^='agent-quota/'] .wgc-head {
+   card stays the only scroller, since one around the rows would clip the header buttons. The repeated class outranks
+   an attached host's older copy of this sheet, whose `--pop-bg` header is see-through on Tern 0.9.55 and later. */
+.wgc[data-widget^='agent-quota/'] .wgc-head.wgc-head {
 	position: sticky;
 	top: 0;
 	z-index: 2;
 	box-sizing: border-box;
 	height: 37px;
-	/* The popover colour is slightly see-through: layered, nothing shows through it. */
-	background: linear-gradient(var(--pop-bg), var(--pop-bg)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg);
+	/* The header needs an opaque face so rows don't show through. Tern before 0.9.55 has no `--bg-6` but a slightly
+	 * see-through `--pop-bg`, which this rule stacks three times; 0.9.55 and 0.9.56 have neither. */
+	background: var(--bg-6, linear-gradient(var(--pop-bg), var(--pop-bg)), linear-gradient(var(--pop-bg), var(--pop-bg)), var(--pop-bg));
 	box-shadow: 0 1px 0 var(--l2);
 	/* The first row (Used | Left, refresh) sits at the right of the card's header. */
 	padding-right: 140px;

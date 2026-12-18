@@ -31,6 +31,8 @@ Claude · Antigravity · Codex · GitHub Copilot · Kimi Code · Z.ai · MiniMax
 
 ## 🚀 Install
 
+Use Tern 0.9.57 or later (checked on 0.9.60); on Tern 0.9.55 and 0.9.56 the hover card's header is see-through.
+
 ```sh
 tern plugin install github.com/ohmy-july/tern-agent-quota
 ```

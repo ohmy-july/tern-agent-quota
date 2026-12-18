@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Tern 0.9.55 and later: the hover card's header was see-through, so rows scrolled visibly behind it. It used `--pop-bg`, which Tern removed; it now uses `--bg-6`, Tern's opaque floating face, and keeps `--pop-bg` for Tern 0.9.54 and earlier, which have no `--bg-6`. Tern 0.9.55 and 0.9.56 have neither, so the header stays see-through there.
+
 ## [0.12.1] - 2026-12-13
 
 ### Changed
