@@ -215,6 +215,10 @@ local function wsl_apply(cfg_root: string?, cfg_distro: string?)
 end
 
 local CLAUDE_ARGS = { "-p", "/usage", "--no-session-persistence", "--setting-sources=", "--output-format", "text" }
+-- The same rate limits through the Agent SDK's usage request: `skip_behaviors` leaves out the "What's contributing"
+-- part of `/usage`, which scans the local transcripts on every run. CLAUDE_ARGS stays the fallback.
+local CLAUDE_LIMITS_ARGS = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources=" }
+local CLAUDE_LIMITS_REQUEST = '{"type":"control_request","request_id":"limits","request":{"subtype":"get_usage","skip_behaviors":true}}\n'
 local CLAUDE_AUTH_ARGS = { "auth", "status" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/user" }
@@ -893,6 +897,7 @@ local function split_tabs(line: string): { string }
 	return cols
 end
 
+env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST = CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST
 env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
 env.cut_bytes, env.days_from_civil, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.kv_api_key = cut_bytes, days_from_civil, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, kv_api_key
 env.kv_get, env.kv_set, env.latest, env.links, env.MANUAL_REFRESH_MIN_MS, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks = kv_get, kv_set, latest, links, MANUAL_REFRESH_MIN_MS, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls, read_file_safe, refresh_quota_blocks

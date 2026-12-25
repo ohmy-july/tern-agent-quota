@@ -28,6 +28,7 @@ type AgySample = {
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
 return function(env: any)
+local CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST = env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST
 local AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, days_from_civil, decode_json_safe, detected = env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.days_from_civil, env.decode_json_safe, env.detected
 local env_nonempty, gate, home_dir, kv_get, kv_set, latest, links, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls = env.env_nonempty, env.gate, env.home_dir, env.kv_get, env.kv_set, env.latest, env.links, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls
 local refresh_quota_blocks, refresh_ui, rt, split_tabs, trim, warn_once, WSL_GH_HOSTS_REL, wsl_path, wsl_root_for = env.refresh_quota_blocks, env.refresh_ui, env.rt, env.split_tabs, env.trim, env.warn_once, env.WSL_GH_HOSTS_REL, env.wsl_path, env.wsl_root_for
@@ -232,6 +233,45 @@ local function parse_claude_output(stdout: string): (ClaudeWindow?, ClaudeWindow
 		end
 	end
 	return five_hour, seven_day, scoped
+end
+
+-- The `get_usage` answer (a stream-json `control_response`): the windows `/usage` prints. No windows when there are no
+-- limits (logged out, no subscription, a CLI without the request), a Sonnet-only limit is set (only the text command is
+-- known to label it) or `limits[]`, the server's rows, has another count: the caller then runs that.
+local function parse_claude_limits(stdout: string): (ClaudeWindow?, ClaudeWindow?, { ScopedWindow })
+	local function window(v: any): ClaudeWindow?
+		if type(v) ~= "table" or type(v.utilization) ~= "number" then
+			return nil
+		end
+		local at: string? = if type(v.resets_at) == "string" then v.resets_at else nil
+		return { used_pct = clamp(math.floor(v.utilization), 0, 100), resets_at_ms = parse_iso_ms(at), resets_at_raw = at }
+	end
+	local scoped: { ScopedWindow } = {}
+	for line in string.gmatch(stdout, "[^\n]+") do
+		local msg: any = decode_json_safe(line)
+		if type(msg) == "table" and msg.type == "control_response" and type(msg.response) == "table" then
+			local data: any = msg.response.response
+			local limits: any = if type(data) == "table" then data.rate_limits else nil
+			if type(limits) ~= "table" or window(limits.seven_day_sonnet) then
+				break
+			end
+			if type(limits.model_scoped) == "table" then
+				for _, m: any in ipairs(limits.model_scoped) do
+					local w = window(m)
+					if w and type(m.display_name) == "string" and m.display_name ~= "" then
+						table.insert(scoped, { name = m.display_name, window = w })
+					end
+				end
+			end
+			local five_hour, seven_day = window(limits.five_hour), window(limits.seven_day)
+			local built = #scoped + (if five_hour then 1 else 0) + (if seven_day then 1 else 0)
+			if type(limits.limits) == "table" and #limits.limits ~= built then
+				break
+			end
+			return five_hour, seven_day, scoped
+		end
+	end
+	return nil, nil, scoped
 end
 
 local function is_claude_auth_error(stdout: string?, stderr: string?): boolean
@@ -758,8 +798,8 @@ function wslcli.cmd(name: string, id: string, args: { string }, extra_env: { str
 	return nil, false, false
 end
 
-function wslcli.claude(): ({ string }?, boolean, boolean)
-	return wslcli.cmd("claude", "claude", CLAUDE_ARGS, { "TZ=UTC" })
+function wslcli.claude(args: { string }?): ({ string }?, boolean, boolean)
+	return wslcli.cmd("claude", "claude", args or CLAUDE_ARGS, { "TZ=UTC" })
 end
 
 function wslcli.claude_auth(): ({ string }?, boolean, boolean)
@@ -776,15 +816,16 @@ function wslcli.agy(): ({ string }?, boolean)
 	return argv, from_wsl
 end
 
--- Runs `claude -p /usage ...` and parses stdout. `manual`: asked by Refresh.
-local function poll_claude(manual: boolean?)
+-- Asks claude for the rate limits and parses stdout. `manual`: asked by Refresh. `text`: with `claude -p /usage`, after
+-- the limits request (CLAUDE_LIMITS_ARGS) gave no windows.
+local function poll_claude(manual: boolean?, text: boolean?)
 	if rt.unloaded or rt.claude_in_flight or not detected.claude or (rt.claude_parked and not manual) then
 		return
 	end
 	if not gate.enabled("claude") then
 		return
 	end
-	local argv, from_wsl, from_app = wslcli.claude()
+	local argv, from_wsl, from_app = wslcli.claude(if text then CLAUDE_ARGS else CLAUDE_LIMITS_ARGS)
 	if not argv then
 		return
 	end
@@ -885,7 +926,7 @@ local function poll_claude(manual: boolean?)
 	end
 
 	rt.claude_in_flight = true
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = CLAUDE_TIMEOUT_MS, cwd = home_dir(), env = if not from_wsl then { TZ = "UTC" } else nil }, function(res)
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = CLAUDE_TIMEOUT_MS, cwd = home_dir(), env = if not from_wsl then { TZ = "UTC" } else nil, stdin = if text then nil else CLAUDE_LIMITS_REQUEST }, function(res)
 		rt.claude_in_flight = false
 		if rt.unloaded or not detected.claude then
 			return
@@ -901,7 +942,39 @@ local function poll_claude(manual: boolean?)
 		end
 		-- Where the last answer came from, kept even when it leaves no sample (a park clears `latest.claude`).
 		rt.claude_wsl = from_wsl
-		local cb_now = now_epoch_ms()
+		local five_hour: ClaudeWindow?, seven_day: ClaudeWindow?, scoped: { ScopedWindow } = nil, nil, {}
+		if not res.timed_out and res.status == 0 then
+			local parse = if text then parse_claude_output else parse_claude_limits
+			five_hour, seven_day, scoped = parse(res.stdout or "")
+		end
+		if five_hour or seven_day then
+			rt.claude_delay_ms = CLAUDE_POLL_MS
+			rt.claude_nosub_runs = 0
+			rt.claude_parked = false
+			clear_claude_error()
+			env.claude_seen()
+			latest.claude = {
+				ok = true,
+				expired = false,
+				five_hour = five_hour,
+				seven_day = seven_day,
+				scoped = scoped,
+				observed_ms = now_epoch_ms(),
+				wsl = if from_wsl then true else nil,
+				app = if from_app then true else nil,
+			}
+			pcall(function()
+				tern.kv.set(CLAUDE_KV_KEY, tern.json.encode(latest.claude))
+			end)
+			schedule_claude()
+			refresh_ui()
+			return
+		end
+		-- No windows from the limits request: the text command, which also tells logout, no subscription and failures apart.
+		if not text then
+			poll_claude(manual, true)
+			return
+		end
 		if res.timed_out then
 			rt.claude_nosub_runs = 0
 			claude_fail("timeout", string.format("claude timed out after %d s", CLAUDE_TIMEOUT_MS // 1000), origin)
@@ -909,30 +982,6 @@ local function poll_claude(manual: boolean?)
 		end
 		if res.status == 0 then
 			local stdout = res.stdout or ""
-			local five_hour, seven_day, scoped = parse_claude_output(stdout)
-			if five_hour or seven_day then
-				rt.claude_delay_ms = CLAUDE_POLL_MS
-				rt.claude_nosub_runs = 0
-				rt.claude_parked = false
-				clear_claude_error()
-				env.claude_seen()
-				latest.claude = {
-					ok = true,
-					expired = false,
-					five_hour = five_hour,
-					seven_day = seven_day,
-					scoped = scoped,
-					observed_ms = cb_now,
-					wsl = if from_wsl then true else nil,
-					app = if from_app then true else nil,
-				}
-				pcall(function()
-					tern.kv.set(CLAUDE_KV_KEY, tern.json.encode(latest.claude))
-				end)
-				schedule_claude()
-				refresh_ui()
-				return
-			end
 			if is_claude_auth_error(res.stdout, res.stderr) then
 				expired_or_try_wsl(from_app, origin, "auth", "Claude Code not logged in")
 				return
