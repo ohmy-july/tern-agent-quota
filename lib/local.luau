@@ -28,7 +28,7 @@ type AgySample = {
 	wsl: boolean?, -- the numbers came from `agy` run inside WSL
 }
 return function(env: any)
-local CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST = env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST
+local CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST, CLAUDE_LIMITS_TIMEOUT_MS = env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST, env.CLAUDE_LIMITS_TIMEOUT_MS
 local AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, days_from_civil, decode_json_safe, detected = env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.days_from_civil, env.decode_json_safe, env.detected
 local env_nonempty, gate, home_dir, kv_get, kv_set, latest, links, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls = env.env_nonempty, env.gate, env.home_dir, env.kv_get, env.kv_set, env.latest, env.links, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls
 local refresh_quota_blocks, refresh_ui, rt, split_tabs, trim, warn_once, WSL_GH_HOSTS_REL, wsl_path, wsl_root_for = env.refresh_quota_blocks, env.refresh_ui, env.rt, env.split_tabs, env.trim, env.warn_once, env.WSL_GH_HOSTS_REL, env.wsl_path, env.wsl_root_for
@@ -926,7 +926,7 @@ local function poll_claude(manual: boolean?, text: boolean?)
 	end
 
 	rt.claude_in_flight = true
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = CLAUDE_TIMEOUT_MS, cwd = home_dir(), env = if not from_wsl then { TZ = "UTC" } else nil, stdin = if text then nil else CLAUDE_LIMITS_REQUEST }, function(res)
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = if text then CLAUDE_TIMEOUT_MS else CLAUDE_LIMITS_TIMEOUT_MS, cwd = home_dir(), env = if not from_wsl then { TZ = "UTC" } else nil, stdin = if text then nil else CLAUDE_LIMITS_REQUEST }, function(res)
 		rt.claude_in_flight = false
 		if rt.unloaded or not detected.claude then
 			return
@@ -972,6 +972,11 @@ local function poll_claude(manual: boolean?, text: boolean?)
 		end
 		-- No windows from the limits request: the text command, which also tells logout, no subscription and failures apart.
 		if not text then
+			if not rt.claude_fallback_logged then
+				rt.claude_fallback_logged = true
+				local why = if res.timed_out then "timed out" elseif res.status ~= 0 then "exit status " .. tostring(res.status) else "no usable limits"
+				tern.log.info("agent-quota: claude limits request: " .. why .. "; using /usage (logged once)")
+			end
 			poll_claude(manual, true)
 			return
 		end

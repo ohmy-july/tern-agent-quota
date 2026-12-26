@@ -6,7 +6,7 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ### Changed
 
-- Claude: the limits are asked for with the Agent SDK's `get_usage` request (`skip_behaviors`) instead of `claude -p /usage`, which also scanned the local transcripts on every poll (measured with 4.5 GB of them: about 8.5 CPU seconds and 235 MB per poll, now about 0.4 s and 155 MB). `claude -p /usage` still runs when the request gives no limits; where it never does (an older CLI, a Sonnet-only limit), each poll runs both, about 0.4 CPU seconds more than before. The percentages and countdowns are the same; `claude_last` in `kv.json` now keeps a reset time as ISO 8601 in `resets_at_raw`.
+- Claude: the limits are asked for with the Agent SDK's `get_usage` request (`skip_behaviors`) instead of `claude -p /usage`, which also scanned the local transcripts on every poll (measured with 4.5 GB of them: about 8.5 CPU seconds and 235 MB per poll, now about 0.4 s and 155 MB). `claude -p /usage` still runs when the request gives no limits, including when it has not answered after 10 s, and the first such fallback after a plugin load is logged with its reason; where it never does (an older CLI, a Sonnet-only limit), each poll runs both, about 0.4 CPU seconds more than before. The percentages and countdowns are the same; `claude_last` in `kv.json` now keeps a reset time as ISO 8601 in `resets_at_raw`.
 
 ## [0.12.2] - 2026-12-18
 

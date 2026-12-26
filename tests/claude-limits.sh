@@ -4,7 +4,7 @@
 # answers, `claude -p /usage` after it when it does not. All numbers are made up; no real CLI or account is used.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-tern=$(command -v tern)
+tern=$(command -v tern) || { echo "tests/claude-limits.sh: tern not found on PATH" >&2; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin"
@@ -21,6 +21,7 @@ case "$1 $2" in
 	error) echo '{"type":"control_response","response":{"subtype":"error","error":"Unsupported control request subtype"}}'; exit 0 ;;
 	nolimits) echo '{"type":"control_response","response":{"subtype":"success","response":{"rate_limits":null}}}'; exit 0 ;;
 	crash) exit 1 ;;
+	hang) exec sleep 60 ;; # exec: no child left holding stdout, which would delay the timeout
 	sonnet) sonnet=$(w 78) ;;
 	esac
 	echo '{"type":"system","subtype":"init"}'
@@ -40,12 +41,13 @@ STUB
 chmod +x "$T/bin/claude"
 
 fail=0
-for mode in ok error nolimits crash sonnet extra; do
+for mode in ok error nolimits crash sonnet extra hang; do
 	R=$T/$mode
 	mkdir -p "$R/pkg" "$R/home" "$R/cfg" "$R/run"
 	chmod 700 "$R/run"
 	cp -r "$root/host.luau" "$root/window.luau" "$root/lib" "$root/plugin.toml" "$root/styles.css" "$R/pkg/"
 	echo '{"enable":["claude"]}' > "$R/pkg/config.json"
+	# hang: passes only if the limits request times out before `plugins expect` gives up (20 s).
 	printf 'ready\nwait 1500\npalette "Agent quota"\nkey Enter\nwait 3000\n' > "$R/card.txt"
 	for text in '12%' '34%' 'Fable 7d' '56%' 'Resets in'; do
 		echo "plugins expect \"$text\"" >> "$R/card.txt"
