@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.3] - 2026-12-27
+
+### Changed
+
+- Claude: the limits are asked for with the Agent SDK's `get_usage` request (`skip_behaviors`) instead of `claude -p /usage`, which also scanned the local transcripts on every poll (measured with 4.5 GB of them: about 8.5 CPU seconds and 235 MB per poll, now about 0.4 s and 155 MB). `claude -p /usage` still runs when the request gives no limits, including when it has not answered after 10 s, and the first such fallback after a plugin load is logged with its reason; where it never does (an older CLI, a Sonnet-only limit), each poll runs both, about 0.4 CPU seconds more than before. The percentages and countdowns are the same; `claude_last` in `kv.json` now keeps a reset time as ISO 8601 in `resets_at_raw`.
+
 ## [0.12.2] - 2026-12-18
 
 ### Fixed
@@ -281,6 +287,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.12.3]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/ohmy-july/tern-agent-quota/compare/11200f0...v0.12.1
 [0.12.0]: https://github.com/ohmy-july/tern-agent-quota/compare/5cd237d...11200f0
