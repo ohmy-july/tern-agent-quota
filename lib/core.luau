@@ -158,7 +158,7 @@ end
 -- default on, Off is kv `wsl_off`, `wsl_root` is then nil too, and `wsl_configured` keeps the root to turn it on again.
 -- Without the key it is off, and Turn on + Confirm looks for the one WSL home that has a known CLI or login file
 -- (wsl_discover, only then; nothing under `\\wsl.localhost` is probed while off or in a detection pass) and keeps it in kv `wsl_found`.
-type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_nosub_runs: number, claude_in_flight: boolean, claude_parked: boolean, claude_app_skip: boolean, claude_fallback_logged: boolean?, claude_wsl: boolean, agy_in_flight: boolean, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
+type RtState = { wsl_root: string?, wsl_configured: string?, wsl_distro: string?, wsl_cfg_distro: string?, wsl_note: string?, detect_timer: TimerHandle?, claude_timer: TimerHandle?, agy_timer: TimerHandle?, claude_delay_ms: number, claude_nosub_runs: number, claude_in_flight: boolean, claude_parked: boolean, claude_app_skip: boolean, claude_fallback_logged: boolean?, claude_wsl: boolean, agy_in_flight: boolean, agy_fallback_logged: boolean?, unloaded: boolean, last_claude_err: string?, last_agy_err: string?, last_claude_msg: string?, last_agy_msg: string?, tick_timer: TimerHandle?, last_manual_ms: number, display_mode: string, quota_blocks: { [number]: BlockCx }, credit_providers: { CreditProvider }, credit_by_id: { [string]: CreditProvider } }
 -- Mutable chunk-scope state lives in this one table (a main chunk may hold only 200 register locals); a field the type marks optional starts nil.
 -- rt.wsl_cfg_distro: the distro of a valid `wsl` key, kept while it is Off (for the Confirm line)
 -- rt.wsl_note: why the last Turn on found nothing (shown on the row; memory only)
@@ -220,6 +220,7 @@ local CLAUDE_ARGS = { "-p", "/usage", "--no-session-persistence", "--setting-sou
 local CLAUDE_LIMITS_ARGS = { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources=" }
 local CLAUDE_LIMITS_REQUEST = '{"type":"control_request","request_id":"limits","request":{"subtype":"get_usage","skip_behaviors":true}}\n'
 local CLAUDE_AUTH_ARGS = { "auth", "status" }
+local AGY_JSON_ARGS = { "usage", "--json" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/user" }
 
@@ -307,6 +308,8 @@ local CLAUDE_TIMEOUT_MS = 30000
 local CLAUDE_LIMITS_TIMEOUT_MS = 10000
 local CLAUDE_AUTH_TIMEOUT_MS = 15000
 local AGY_TIMEOUT_MS = 45000
+-- The JSON command gets less, as `--print /usage` still runs after it.
+local AGY_JSON_TIMEOUT_MS = 20000
 local MAX_READ_BYTES = 512 * 1024
 
 local WARN_PCT = 75
@@ -900,6 +903,7 @@ local function split_tabs(line: string): { string }
 end
 
 env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST, env.CLAUDE_LIMITS_TIMEOUT_MS = CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST, CLAUDE_LIMITS_TIMEOUT_MS
+env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS = AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS
 env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
 env.cut_bytes, env.days_from_civil, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.kv_api_key = cut_bytes, days_from_civil, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, kv_api_key
 env.kv_get, env.kv_set, env.latest, env.links, env.MANUAL_REFRESH_MIN_MS, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks = kv_get, kv_set, latest, links, MANUAL_REFRESH_MIN_MS, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls, read_file_safe, refresh_quota_blocks

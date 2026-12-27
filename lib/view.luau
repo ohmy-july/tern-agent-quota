@@ -914,7 +914,7 @@ local sources: {
 } = {
 	list = {
 		{ id = "claude", name = "Claude", logo = "claude", does = "Runs `claude -p` every 5 min to ask for your rate limits (`claude -p /usage` if that gives none, plus `claude auth status` when that shows no usage), and reads what they print (uses the Claude app's bundled CLI if none found; else WSL). Sends nothing itself." },
-		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy --print /usage` every 5 min and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
+		{ id = "agy", name = "Antigravity", logo = "antigravity", does = "Runs `agy usage --json` every 5 min (`agy --print /usage` if that gives no usage) and reads what it prints (in WSL through wsl.exe when Windows has no agy). The plugin sends nothing itself." },
 	},
 	PENDING_MS = 60 * 1000,
 	info = function(_id: string): SourceInfo?

@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.12.4] - 2026-12-27
+
+### Changed
+
+- Antigravity: `agy usage --json` runs first instead of `agy --print /usage --output-format text`, which skips loading system slash commands and skills and returns `remaining_fraction` (which the plugin rounds to match `agy`'s own integer percentages) and UTC ISO 8601 `reset_time` as JSON. Runtime, CPU and memory are about the same (measured with `agy` 1.6.4 on Linux: 5.3–7.1 s / 277–298 MB vs 5.4–6.8 s / 281–297 MB), as most of the cost is `agy` startup and its `loadCodeAssist` calls. `agy --print /usage --output-format text` still runs when `agy usage --json` gives no usable usage, exits non-zero or has not answered after 20 s, and the first such fallback after a plugin load is logged with its reason. Saved `agy` sample fields (`pool`, `by_key`, entry order) stay the same.
+
 ## [0.12.3] - 2026-12-27
 
 ### Changed
@@ -287,6 +293,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.12.4]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/ohmy-july/tern-agent-quota/compare/11200f0...v0.12.1

@@ -29,6 +29,7 @@ type AgySample = {
 }
 return function(env: any)
 local CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST, CLAUDE_LIMITS_TIMEOUT_MS = env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST, env.CLAUDE_LIMITS_TIMEOUT_MS
+local AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS = env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS
 local AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, days_from_civil, decode_json_safe, detected = env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.days_from_civil, env.decode_json_safe, env.detected
 local env_nonempty, gate, home_dir, kv_get, kv_set, latest, links, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls = env.env_nonempty, env.gate, env.home_dir, env.kv_get, env.kv_set, env.latest, env.links, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls
 local refresh_quota_blocks, refresh_ui, rt, split_tabs, trim, warn_once, WSL_GH_HOSTS_REL, wsl_path, wsl_root_for = env.refresh_quota_blocks, env.refresh_ui, env.rt, env.split_tabs, env.trim, env.warn_once, env.WSL_GH_HOSTS_REL, env.wsl_path, env.wsl_root_for
@@ -356,71 +357,52 @@ local function clear_agy_error()
 	rt.last_agy_err = nil
 end
 
-local function parse_agy(stdout: string, observed_ms: number): AgySample?
-	local entries: { AgyEntry } = {}
-	local by_key: { [string]: AgyEntry } = {}
+local function agy_map_window(win_raw: string): (string, string, boolean)
+	local win_lc = string.lower(win_raw)
+	if string.find(win_lc, "five hour", 1, true) or string.find(win_lc, "5h", 1, true) then
+		return "5h", "5h", true
+	elseif string.find(win_lc, "weekly", 1, true) or string.find(win_lc, "7d", 1, true) then
+		return "7d", "7d", true
+	end
+	return win_lc, win_raw, false
+end
 
-	for raw_line in string.gmatch(stdout, "[^\n]+") do
-		local line = string.gsub(raw_line, "\r$", "")
-		if trim(line) ~= "" then
-			local cols = split_tabs(line)
-			local pool_raw = trim(cols[1] or "")
-			local win_raw = trim(cols[2] or "")
-			local val_raw = trim(cols[3] or "")
-			local reset_raw = trim(cols[4] or "")
+local function agy_map_entry(
+	pool_raw: string,
+	win_raw: string,
+	used_pct: number?,
+	disabled: boolean,
+	na: boolean,
+	resets_at_raw: string?
+): AgyEntry
+	local pool_lc = string.lower(pool_raw)
 
-			if pool_raw ~= "" and win_raw ~= "" and val_raw ~= "" then
-				local pool_lc = string.lower(pool_raw)
-				local win_lc = string.lower(win_raw)
-
-				local pool_id = pool_lc
-				local pool_label = pool_raw
-				if string.find(pool_lc, "gemini", 1, true) then
-					pool_id = "gemini"
-					pool_label = "Gemini"
-				elseif string.find(pool_lc, "claude", 1, true) or string.find(pool_lc, "gpt", 1, true) then
-					pool_id = "claude_gpt"
-					pool_label = "Claude/GPT"
-				end
-
-				local win_id = win_lc
-				local win_label = win_raw
-				if string.find(win_lc, "five hour", 1, true) or string.find(win_lc, "5h", 1, true) then
-					win_id = "5h"
-					win_label = "5h"
-				elseif string.find(win_lc, "weekly", 1, true) or string.find(win_lc, "7d", 1, true) then
-					win_id = "7d"
-					win_label = "7d"
-				end
-
-				local val_clean = trim(string.gsub(val_raw, "%%$", ""))
-				local rem_num = tonumber(val_clean)
-				local disabled = string.lower(val_raw) == "disabled"
-				local rem_pct = if rem_num ~= nil then clamp(rem_num, 0, 100) else nil
-				local used_pct: number? = if rem_pct ~= nil then 100 - rem_pct else nil
-				local na = false
-				if rem_pct == nil and not disabled then
-					na = true
-				end
-
-				local resets_at_raw = if reset_raw ~= "" then reset_raw else nil
-				local entry: AgyEntry = {
-					pool = pool_id,
-					window = win_id,
-					pool_label = pool_label,
-					window_label = win_label,
-					used_pct = used_pct,
-					disabled = disabled,
-					na = na,
-					resets_at_ms = parse_iso_ms(resets_at_raw),
-					resets_at_raw = resets_at_raw,
-				}
-				table.insert(entries, entry)
-				by_key[pool_id .. "_" .. win_id] = entry
-			end
-		end
+	local pool_id = pool_lc
+	local pool_label = pool_raw
+	if string.find(pool_lc, "gemini", 1, true) then
+		pool_id = "gemini"
+		pool_label = "Gemini"
+	elseif string.find(pool_lc, "claude", 1, true) or string.find(pool_lc, "gpt", 1, true) then
+		pool_id = "claude_gpt"
+		pool_label = "Claude/GPT"
 	end
 
+	local win_id, win_label = agy_map_window(win_raw)
+
+	return {
+		pool = pool_id,
+		window = win_id,
+		pool_label = pool_label,
+		window_label = win_label,
+		used_pct = used_pct,
+		disabled = disabled,
+		na = na,
+		resets_at_ms = parse_iso_ms(resets_at_raw),
+		resets_at_raw = resets_at_raw,
+	}
+end
+
+local function agy_finish(entries: { AgyEntry }, by_key: { [string]: AgyEntry }, observed_ms: number): AgySample?
 	if #entries == 0 then
 		return nil
 	end
@@ -448,6 +430,97 @@ local function parse_agy(stdout: string, observed_ms: number): AgySample?
 		by_key = by_key,
 		observed_ms = observed_ms,
 	}
+end
+
+local function parse_agy(stdout: string, observed_ms: number): AgySample?
+	local entries: { AgyEntry } = {}
+	local by_key: { [string]: AgyEntry } = {}
+
+	for raw_line in string.gmatch(stdout, "[^\n]+") do
+		local line = string.gsub(raw_line, "\r$", "")
+		if trim(line) ~= "" then
+			local cols = split_tabs(line)
+			local pool_raw = trim(cols[1] or "")
+			local win_raw = trim(cols[2] or "")
+			local val_raw = trim(cols[3] or "")
+			local reset_raw = trim(cols[4] or "")
+
+			if pool_raw ~= "" and win_raw ~= "" and val_raw ~= "" then
+				local val_clean = trim(string.gsub(val_raw, "%%$", ""))
+				local rem_num = tonumber(val_clean)
+				local disabled = string.lower(val_raw) == "disabled"
+				local rem_pct = if rem_num ~= nil then clamp(rem_num, 0, 100) else nil
+				local used_pct: number? = if rem_pct ~= nil then 100 - rem_pct else nil
+				local na = rem_pct == nil and not disabled
+				local resets_at_raw = if reset_raw ~= "" then reset_raw else nil
+				local entry = agy_map_entry(pool_raw, win_raw, used_pct, disabled, na, resets_at_raw)
+				table.insert(entries, entry)
+				by_key[entry.pool .. "_" .. entry.window] = entry
+			end
+		end
+	end
+
+	return agy_finish(entries, by_key, observed_ms)
+end
+
+local function parse_agy_json(stdout: string, observed_ms: number): AgySample?
+	local msg: any = decode_json_safe(stdout)
+	if type(msg) ~= "table" then
+		return nil
+	end
+	if msg.status ~= nil and msg.status ~= "SUCCESS" then
+		return nil
+	end
+	local cmd: any = msg.command
+	if type(cmd) ~= "table" or cmd.name ~= "usage" or type(cmd.data) ~= "table" or type(cmd.data.groups) ~= "table" then
+		return nil
+	end
+
+	local entries: { AgyEntry } = {}
+	local by_key: { [string]: AgyEntry } = {}
+	local usable = false
+
+	for _, g: any in ipairs(cmd.data.groups) do
+		if type(g) == "table" and type(g.name) == "string" and type(g.buckets) == "table" then
+			local pool_raw = trim(g.name)
+			if pool_raw ~= "" then
+				for _, b: any in ipairs(g.buckets) do
+					if type(b) == "table" then
+						local name_raw = if type(b.name) == "string" then trim(b.name) else ""
+						local win_field = if type(b.window) == "string" then trim(b.window) else ""
+						local _, _, known_win = agy_map_window(win_field)
+						local win_raw = if known_win then win_field elseif name_raw ~= "" then name_raw else win_field
+						if win_raw ~= "" then
+							local frac = b.remaining_fraction
+							local used_pct: number? = nil
+							local disabled = false
+							local na = false
+							if b.disabled == true then
+								disabled = true
+							elseif type(frac) == "number" and frac == frac and frac ~= math.huge and frac ~= -math.huge then
+								local rem_pct = clamp(math.floor(frac * 100 + 0.5), 0, 100)
+								used_pct = 100 - rem_pct
+							else
+								na = true
+							end
+							if used_pct ~= nil or disabled then
+								usable = true
+							end
+							local resets_at_raw: string? = if type(b.reset_time) == "string" and b.reset_time ~= "" then b.reset_time else nil
+							local entry = agy_map_entry(pool_raw, win_raw, used_pct, disabled, na, resets_at_raw)
+							table.insert(entries, entry)
+							by_key[entry.pool .. "_" .. entry.window] = entry
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if not usable then
+		return nil
+	end
+	return agy_finish(entries, by_key, observed_ms)
 end
 
 local function path_exists(path: string): boolean
@@ -811,8 +884,8 @@ function wslcli.copilot(): ({ string }?, boolean, boolean)
 end
 
 -- What runs `agy`: the Windows binary, else (WSL fallback on) the one in the WSL home. Second value: it is the WSL one.
-function wslcli.agy(): ({ string }?, boolean)
-	local argv, from_wsl = wslcli.cmd("agy", "agy", AGY_ARGS)
+function wslcli.agy(args: { string }?): ({ string }?, boolean)
+	local argv, from_wsl = wslcli.cmd("agy", "agy", args or AGY_ARGS)
 	return argv, from_wsl
 end
 
@@ -1013,7 +1086,8 @@ local function poll_claude(manual: boolean?, text: boolean?)
 	end
 end
 
-local function poll_agy()
+-- Asks agy for usage and parses stdout. `text`: with `agy --print /usage`, after `agy usage --json` gave no usage.
+local function poll_agy(text: boolean?)
 	if rt.unloaded or rt.agy_in_flight or not detected.agy then
 		return
 	end
@@ -1023,13 +1097,14 @@ local function poll_agy()
 	end
 	rt.agy_in_flight = true
 
-	local argv, from_wsl = wslcli.agy()
+	local argv, from_wsl = wslcli.agy(if text then AGY_ARGS else AGY_JSON_ARGS)
 	if not argv then
 		rt.agy_in_flight = false
 		return
 	end
 
-	local ok, err = pcall(tern.process.run, argv, { timeout_ms = AGY_TIMEOUT_MS, cwd = if from_wsl then home_dir() else nil }, function(res)
+	local timeout_ms = if text then AGY_TIMEOUT_MS else AGY_JSON_TIMEOUT_MS
+	local ok, err = pcall(tern.process.run, argv, { timeout_ms = timeout_ms, cwd = if from_wsl then home_dir() else nil }, function(res)
 		rt.agy_in_flight = false
 		if rt.unloaded or not detected.agy then
 			return
@@ -1038,19 +1113,30 @@ local function poll_agy()
 		if from_wsl and rt.wsl_root == nil then
 			return
 		end
-		if res.timed_out or res.status ~= 0 then
-			polls.note("agy", AGY_POLL_MS, nil)
-			set_agy_error(
-				"proc_" .. tostring(res.status) .. "_" .. tostring(res.timed_out),
-				string.format("command failed (status=%d, timed_out=%s)", res.status, tostring(res.timed_out))
-			)
-			refresh_quota_blocks()
-			return
+		local parsed: AgySample? = nil
+		if not res.timed_out and res.status == 0 then
+			local stdout = res.stdout or ""
+			parsed = if text then parse_agy(stdout, now_epoch_ms()) else parse_agy_json(stdout, now_epoch_ms())
 		end
-
-		local parsed = parse_agy(res.stdout, now_epoch_ms())
 		if not parsed then
-			set_agy_error("empty_parse", "no usage rows parsed from stdout")
+			if not text then
+				if not rt.agy_fallback_logged then
+					rt.agy_fallback_logged = true
+					local why = if res.timed_out then "timed out" elseif res.status ~= 0 then "exit status " .. tostring(res.status) else "no usable usage"
+					tern.log.info("agent-quota: agy usage --json: " .. why .. "; using --print /usage (logged once)")
+				end
+				poll_agy(true)
+				return
+			end
+			if res.timed_out or res.status ~= 0 then
+				polls.note("agy", AGY_POLL_MS, nil)
+				set_agy_error(
+					"proc_" .. tostring(res.status) .. "_" .. tostring(res.timed_out),
+					string.format("command failed (status=%d, timed_out=%s)", res.status, tostring(res.timed_out))
+				)
+			else
+				set_agy_error("empty_parse", "no usage rows parsed from stdout")
+			end
 			refresh_quota_blocks()
 			return
 		end
