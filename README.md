@@ -8,7 +8,7 @@ Tern에서 구독제 LLM 사용량과 API 크레딧 잔액을 한눈에 보는 �
 
 Claude Code · Codex · GitHub Copilot · Antigravity · OpenRouter · OpenGateway · [and more](#-supported-sources)
 
-![Agent quota hover card above Tern's widget bar, dark theme](docs/screenshot.png)
+![Agent quota hover card above Tern's widget bar, dark theme, with sample numbers](docs/screenshot.png)
 
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 ![Tern plugin](https://img.shields.io/badge/Tern-plugin-8A2BE2)
@@ -37,7 +37,7 @@ tern plugin install github.com/ohmy-july/tern-agent-quota
 
 Then open the command palette → **Edit widgets…** and add **Agent quota**. Rest the pointer on it, click **Connect** next to a source, read what it will do, then **Confirm**:
 
-![The Sources list asking to confirm Antigravity before its command is run, light theme](docs/sources.png)
+![The Sources list asking to confirm Copilot before its command is run, light theme](docs/sources.png)
 
 Use Tern 0.9.57 or later (checked on 0.9.60); on Tern 0.9.55 and 0.9.56 the hover card's header is see-through.
 
@@ -103,4 +103,4 @@ Exact commands, hosts, key locations and stored data: [what it reads and sends](
 
 ## 📄 License
 
-[0BSD](LICENSE): use, change and redistribute freely, no attribution needed. It covers the code and the gauge and refresh icons, not any provider logo you add.
+[0BSD](LICENSE): use, change and redistribute freely, no attribution needed. It covers the code and the gauge and refresh icons, not the provider logos: those are trademarks of their owners, drawn by [LobeHub](https://github.com/lobehub/lobe-icons) (MIT, [notice](icons/LICENSE-lobehub.txt)).

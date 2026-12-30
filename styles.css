@@ -568,7 +568,7 @@
 	height: 19px;
 }
 
-/* Provider logos (files the repository does not ship) are drawn by window.luau, only for the files present. */
+/* Provider logos are drawn by window.luau, only for the files present. */
 
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p0'] { --aq-fill: 0%; }
 .wgc[data-widget^='agent-quota/'] .wgc-plugin-row[data-tone~='p1'] { --aq-fill: 1%; }

@@ -1,7 +1,7 @@
 --!strict
--- Provider logos are other companies' artwork and are not in the repository (see docs/reference.md, Logos). A rule that names
--- a missing file paints nothing and is logged by Tern, and a logo rule also hides the Tern icon it replaces, so the
--- logo rules are written here, at load, only for the files that are present. Without them Tern's own icons show.
+-- Provider logos are files in icons/ (sources: docs/reference.md, Logos); OpenGateway's and Synthetic's are not in the
+-- repository. A rule that names a missing file paints nothing and is logged by Tern, and a logo rule also hides the
+-- Tern icon it replaces, so the logo rules are written here, at load, only for the files that are present.
 -- (Only the window half can add a sheet at run time; a remote host's plugins never run here, and their sheets could
 -- not load these files anyway.)
 

@@ -4,9 +4,14 @@ All notable changes to this plugin are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Provider logos come with the plugin for every built-in source except OpenGateway and Synthetic (from LobeHub's MIT-licensed icon pack, `icons/LICENSE-lobehub.txt`). A file of your own with the same name is replaced without asking (by `git pull` too), so copy yours elsewhere before updating; Vercel AI Gateway's is now `icons/providers/vercel-ai-gateway.svg` (was `vercel.svg`).
+
 ### Changed
 
-- Documentation only, no code change. README: shorter, says up front that omp is not needed, and lists the sources not checked against live accounts separately; the details moved to `docs/reference.md`. `plugin.toml`: shorter description.
+- The block cards of DeepSeek, Moonshot, SiliconFlow, Novita AI and Vercel AI Gateway always use Tern's own provider icon (before, only with a logo file).
+- README: shorter, says up front that omp is not needed, and lists the sources not checked against live accounts separately; the details moved to `docs/reference.md`. New screenshots, with sample numbers. `plugin.toml`: shorter description.
 
 ## [0.12.4] - 2026-12-27
 

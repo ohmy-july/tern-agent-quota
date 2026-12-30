@@ -153,14 +153,13 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 		poll_ms = 300 * 1000,
 		widget = "openrouter",
 	},
-	-- The providers below have no widget of their own and no icon in this table: `sparkle`, or Tern's
-	-- `provider-<logo>` once icons/providers/<logo>.svg is here (set at load, below), as for a config provider.
+	-- The providers below have no widget of their own. Tern has no PPIO icon, hence `sparkle` there.
 	-- Their parsers follow the providers' API docs (the shapes are in the comments; not checked against live
 	-- accounts). Numeric strings are accepted (`num`).
 	{
 		id = "deepseek",
 		name = "DeepSeek",
-		icon = "sparkle",
+		icon = "provider-deepseek",
 		env = { "DEEPSEEK_API_KEY" },
 		-- { is_available, balance_infos = { { currency = "CNY" | "USD", total_balance = "1.00", … } } }
 		endpoints = {
@@ -211,7 +210,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	{
 		id = "moonshot",
 		name = "Moonshot (Kimi API)",
-		icon = "sparkle",
+		icon = "provider-moonshot",
 		env = { "MOONSHOT_API_KEY" },
 		-- { data = { available_balance, voucher_balance, cash_balance } }, CNY
 		endpoints = {
@@ -224,7 +223,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	{
 		id = "siliconflow",
 		name = "SiliconFlow",
-		icon = "sparkle",
+		icon = "provider-siliconflow",
 		env = { "SILICONFLOW_API_KEY" },
 		-- { data = { totalBalance = "…", … } }, CNY
 		endpoints = {
@@ -250,7 +249,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	{
 		id = "novita",
 		name = "Novita AI",
-		icon = "sparkle",
+		icon = "provider-novita",
 		env = { "NOVITA_API_KEY" },
 		-- { availableBalance = "…" } in 1/10000 USD
 		endpoints = {
@@ -263,8 +262,7 @@ local BUILTIN_PROVIDERS: { CreditProvider } = {
 	{
 		id = "vercel-ai-gateway",
 		name = "Vercel AI Gateway",
-		icon = "sparkle",
-		logo = "vercel",
+		icon = "provider-vercel-ai-gateway",
 		env = { "AI_GATEWAY_API_KEY" },
 		-- { balance = "…", total_used = "…" }, USD
 		endpoints = {
@@ -288,14 +286,6 @@ local RESERVED_IDS: { [string]: boolean } = { claude = true, agy = true, shell =
 for _, p in ipairs(BUILTIN_PROVIDERS) do
 	gate.credit_ids[p.id] = true
 	RESERVED_IDS[p.id] = true
-	-- The widget-less built-ins take Tern's `provider-<logo>` icon only with the logo file here, like a config provider.
-	if p.widget == nil and p.icon == "sparkle" then
-		local logo = p.logo or p.id
-		local logo_path = env.provider_logo_path(logo)
-		if logo_path and path_exists(logo_path) then
-			p.icon = "provider-" .. logo
-		end
-	end
 end
 
 -- Current registry (built-ins + config providers), rebuilt every detection pass.
@@ -401,7 +391,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		end
 		return { balance = balance, total = total, used = used, currency = currency }, nil
 	end
-	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons.
+	-- `logo` (default: the id) picks one of the local logo files (`icons/providers/<logo>.svg`), named like Tern's own provider icons (it has none for ppio).
 	local logo: string = if provider_logo_path(e.logo) then e.logo else id
 	local logo_path = provider_logo_path(logo)
 	local known = if logo_path then path_exists(logo_path) else false
@@ -409,7 +399,7 @@ local function custom_provider(e: any): (CreditProvider?, string?)
 		id = id,
 		logo = if known then logo else nil,
 		name = if type(e.name) == "string" and e.name ~= "" then cut_bytes(e.name, 60) else id,
-		icon = if known then "provider-" .. logo else "sparkle",
+		icon = if known and logo ~= "ppio" then "provider-" .. logo else "sparkle",
 		env = env,
 		endpoints = { { url = url, parse = parse } },
 		header = if type(e.header) == "string" and e.header ~= "" then e.header else "Authorization",
