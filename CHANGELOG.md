@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Documentation only, no code change. README: shorter, says up front that omp is not needed, and lists the sources not checked against live accounts separately; the details moved to `docs/reference.md`. `plugin.toml`: shorter description.
+
 ## [0.12.4] - 2026-12-27
 
 ### Changed
