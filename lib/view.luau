@@ -970,7 +970,7 @@ end
 do
 	-- Whether window.luau draws API provider `p`'s logo in the bar (the files it looks for; relative to the plugin's
 	-- directory: a linked plugin's `tern.plugin.dir` may be a verbatim UNC path, see window.luau). Each file is asked
-	-- once per load, as window.luau does (README: reload after adding a logo): on a linked plugin under
+	-- once per load, as window.luau does (docs/reference.md: reload after adding a logo): on a linked plugin under
 	-- \\wsl.localhost one tern.fs.exists takes milliseconds, and the widget draw that asks has 4 ms.
 	local logo_files: { [string]: boolean } = {}
 	local function logo_file(path: string): boolean
@@ -1181,7 +1181,7 @@ do
 	end
 
 	-- The list: a section of subscriptions and one of API credit, one row per source that is connected, detected,
-	-- keyed or off in config.json. A source not found here is left out (README lists what each one needs); with
+	-- keyed or off in config.json. A source not found here is left out (docs/reference.md lists what each one needs); with
 	-- nothing to list, one line says so.
 	sources.rows = function(connected: number): { WidgetCardRow }
 		local rows: { WidgetCardRow } = {}

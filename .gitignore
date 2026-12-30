@@ -2,10 +2,7 @@
 config.json
 .DS_Store
 *.tmp
-# provider logos: third-party artwork, kept locally only
+# your own extra logos; the bundled ones are tracked (add another with `git add -f`)
 icons/providers/
-icons/claude.svg
-icons/antigravity.svg
-icons/openrouter.svg
 icons/opengateway-light.svg
 icons/opengateway-dark.svg

@@ -2,6 +2,17 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-30
+
+### Added
+
+- Provider logos come with the plugin for every built-in source except OpenGateway and Synthetic (from LobeHub's MIT-licensed icon pack, `icons/LICENSE-lobehub.txt`). A file of your own with the same name is replaced without asking (by `git pull` too), so copy yours elsewhere before updating; Vercel AI Gateway's is now `icons/providers/vercel-ai-gateway.svg` (was `vercel.svg`).
+
+### Changed
+
+- The block cards of DeepSeek, Moonshot, SiliconFlow, Novita AI and Vercel AI Gateway always use Tern's own provider icon (before, only with a logo file).
+- README: shorter, says up front that omp is not needed, and lists the sources not checked against live accounts separately; the details moved to `docs/reference.md`. New screenshots, with sample numbers. `plugin.toml`: shorter description.
+
 ## [0.12.4] - 2026-12-27
 
 ### Changed
@@ -293,6 +304,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.13.0]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.4...v0.13.0
 [0.12.4]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.1...v0.12.2
