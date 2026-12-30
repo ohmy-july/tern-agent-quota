@@ -1,7 +1,7 @@
 schema = 1
 id = "agent-quota"
 name = "Agent quota & credit"
-version = "0.12.4"
+version = "0.13.0"
 description = "Usage limits of Claude Code, Codex, GitHub Copilot, Antigravity and more, plus API credit (OpenRouter, OpenGateway, DeepSeek, your own), in the widget bar. Uses the CLIs and API keys you already have; no omp needed. Unofficial."
 icon = "gauge"
 host = "host.luau"

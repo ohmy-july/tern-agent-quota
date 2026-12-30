@@ -2,7 +2,7 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.13.0] - 2026-12-30
 
 ### Added
 
@@ -304,6 +304,7 @@ First public release (up to commit `1c027a3`).
 - Bar picks, Used / Left switch, Refresh, graph history.
 - `config.json`: `disable`, `shell_env`, `key_files`, `key_command`, `extra_env`, `providers`.
 
+[0.13.0]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.4...v0.13.0
 [0.12.4]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/ohmy-july/tern-agent-quota/compare/v0.12.1...v0.12.2
