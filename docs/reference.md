@@ -15,7 +15,7 @@ On Windows the Sources list also has a **WSL fallback** row; see `wsl` under [Co
 <details>
 <summary><b>States, after connecting, and what turns a source on</b></summary>
 
-**States.** *Detected* (its CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *Login required*, *Unavailable*, *Credit unavailable*, *No login found* / *No API key found* (*claude not found*, *agy not found*, *gh not found*, *codex not found*), Claude's own reasons (e.g. *Claude CLI timed out, retrying later…*, *Couldn't read claude usage output*), or *Error: …*.
+**States.** *Detected* (its CLI exists), *API key found* (a key with one of its variable names is set), *Configured (key command)* (a credit provider whose key comes from a `key_command`, which is not run before connecting), *Off in config.json* (listed in `disable`; no button), and once connected *Checking…*, *Connected*, *Login expired* / *Key rejected*, *Login required*, *Unavailable*, *Credit unavailable*, *No login found* / *No API key found* (*claude not found*, *agy not found*, *gh not found*, *codex not found*, *grok not found*), Claude's own reasons (e.g. *Claude CLI timed out, retrying later…*, *Couldn't read claude usage output*), or *Error: …*.
 
 **After connecting,** the card is the usual one (numbers first), in two groups, *Subscriptions* and *API credit*, with one more row at the bottom: *Sources · N connected* (and *· M new* when a found source is not connected yet) with **Manage**, which opens the list again; **Done** closes it. The list stays open until **Done**: Tern tells a plugin nothing when its card opens or closes, so the plugin cannot reset it when the card is closed and opened again. A connected source that has no numbers yet (checking, no subscription, an expired login) keeps a one-line row in its group, so it never just disappears. The bar picks a subscription by itself only once it has shown numbers.
 
@@ -33,6 +33,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Claude | a `claude` binary is found | binaries: see *Binaries* below |
 | Antigravity | an `agy` binary is found | binaries |
 | Codex | a `codex` binary is found (with or without a login: without one, Codex answers *authentication required* and its section stays hidden; a login file, `$CODEX_HOME/auth.json`, default `~/.codex/auth.json`, only decides which copy is used when Windows and WSL both have one) | binaries |
+| Grok | a `grok` binary is found | binaries |
 | Copilot | a `gh` binary is found | binaries |
 | Kimi Code | `KIMI_CODE_API_KEY` or `KIMI_API_KEY` is set | Tern's environment, shell files, `key_files`, kv `kimi_api_key` (not `key_command`) |
 | Z.ai | `ZAI_API_KEY` or `Z_AI_API_KEY` is set | as Kimi (kv `zai_api_key`) |
@@ -56,7 +57,7 @@ Before a source is connected only these checks run: whether a file exists, and f
 | Extra binary dirs (besides `PATH`) | the list above | the list above | `~\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, `%APPDATA%\npm` |
 | Claude desktop app (when no `claude` CLI is found, before WSL; on Windows WSL's `claude` takes over after a logout until *Refresh*, a reload or turning the WSL fallback off) | `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude` (newest version folder that has the binary) | — | `%APPDATA%\Claude\claude-code\<version>\<hash>\claude.exe` (newest version folder that has the binary) |
 | Codex | `$CODEX_HOME` or `~/.codex` | same | `%CODEX_HOME%` or `%USERPROFILE%\.codex` |
-| `wsl` setting (fallback to WSL for `claude`, `agy`, `codex`, `gh`) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
+| `wsl` setting (fallback to WSL for `claude`, `agy`, `codex`, `gh`, `grok`) | ignored | ignored | `\\wsl.localhost\<distro>` + `home`, see [Configuration](#%EF%B8%8F-configuration) |
 | Plugin data / `config.json` | see [Configuration](#%EF%B8%8F-configuration) | | |
 
 `key_files` entries may start with `~/` (on Windows also `~\`) or be absolute (`C:\...`, `C:/...` on Windows).
@@ -72,6 +73,7 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 | Claude | what `claude` prints (the plugin never reads Claude's credentials or Keychain; from `claude auth status` only `loggedIn` and `authMethod` are read) | `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources=` with `TZ=UTC`, every 5 min, given one `get_usage` request on stdin (no prompt, so no model call); when that gives no limits, `claude -p /usage --no-session-persistence --setting-sources= --output-format text`, plus `claude auth status` when such a run exits 0 with output but no usage lines, login-expired text or subscription banner (stops when logged out or without a subscription until *Refresh*, reload or Connect; with the [WSL fallback](#%EF%B8%8F-configuration) on and no `claude` in Windows, or the Claude app's CLI logged out, inside WSL through `wsl.exe`) | nothing (claude itself talks to Anthropic) |
 | Antigravity | what `agy` prints | `agy usage --json`, every 5 min; when that gives no usage, `agy --print /usage --output-format text` (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `agy` in Windows, inside WSL through `wsl.exe`) | nothing (agy itself talks to Google) |
 | Codex | what the app-server answers (the plugin never reads `~/.codex/auth.json`) | `codex app-server`, every 5 min, stopped after the answer (with the [WSL fallback](#%EF%B8%8F-configuration) on, inside WSL through `wsl.exe` when Windows has no Codex CLI, or only one without a login file while the WSL one has a login file). The CLI uses and **may renew its own login and writes its usual state under `~/.codex`** | nothing (the CLI talks to OpenAI) |
+| Grok | what `grok` prints (the plugin never reads Grok's login) | `grok usage --json`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `grok` in Windows, inside WSL through `wsl.exe`) | nothing (grok itself talks to xAI) |
 | Copilot | what `gh` prints (the plugin never reads Copilot or `gh` tokens) | `gh api --hostname github.com /copilot_internal/user`, every 5 min (with the [WSL fallback](#%EF%B8%8F-configuration) on and no `gh` in Windows, inside WSL through `wsl.exe`) | nothing (gh itself talks to GitHub) |
 | Kimi / Z.ai / MiniMax | your API key ([key sources](#-where-keys-come-from-and-what-is-stored)) | its `key_command`, if you set one; `realpath` for a shell or key file Tern's bounded read refuses (usually a symlink) | `api.kimi.com`, `api.z.ai`, `api.minimax.io` |
 | Ollama Cloud / Synthetic / OpenCode Go | your API key, as Kimi | as Kimi | `ollama.com/api/balance`, `api.synthetic.new/v2/quotas`, `opencode.ai/zen/go/v1/usage`, every 5 min |
@@ -80,7 +82,7 @@ Everything runs on your machine. Per source, once connected (subscriptions, then
 | DeepSeek, Moonshot, SiliconFlow, PPIO, Novita AI, Vercel AI Gateway | your key | its `key_command`, if set; `realpath` as above | `api.deepseek.com`, `api.moonshot.cn`, `api.siliconflow.cn`, `api.ppio.com`, `api.novita.ai`, `ai-gateway.vercel.sh` (see [Credit providers](#-reference)), every 5 min |
 | a config provider | your key | its `key_command`, if set; `realpath` as above | the `url` you configured (host shown when connecting), every 5 min |
 
-The plugin does not read Claude, Copilot, or GitHub CLI OAuth tokens or the macOS Keychain; Claude, Antigravity, Codex, and Copilot are queried only by running their official CLIs. API keys go only in request headers to the hosts above. They are never logged, shown, or written to disk by the plugin (see the next section for what is written).
+The plugin does not read Claude, Copilot, Grok, or GitHub CLI OAuth tokens or the macOS Keychain; Claude, Antigravity, Codex, Grok, and Copilot are queried only by running their official CLIs. API keys go only in request headers to the hosts above. They are never logged, shown, or written to disk by the plugin (see the next section for what is written).
 
 ## 🔑 Where keys come from and what is stored
 
@@ -96,7 +98,7 @@ The plugin does not read Claude, Copilot, or GitHub CLI OAuth tokens or the macO
 
 Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic and OpenCode Go use a different order: `key_command` first, then for each variable name in turn Tern's environment, the shell files and `key_files`, and the kv `<id>_api_key` last. An earlier name wins wherever it is set.
 
-Claude, Antigravity, Codex and GitHub Copilot are queried by running their official CLIs (`claude`, `agy`, `codex`, `gh`); the plugin never reads their tokens or Keychain items.
+Claude, Antigravity, Codex, Grok and GitHub Copilot are queried by running their official CLIs (`claude`, `agy`, `codex`, `grok`, `gh`); the plugin never reads their tokens or Keychain items.
 
 **What the plugin writes** (plugin kv, a plain JSON file in Tern's data folder; `config.json` is only read):
 
@@ -120,7 +122,7 @@ No token or key is ever written. Tern's encrypted secret store (`tern.secrets`) 
 | `agent-quota/agents` — *Agent quota* | Every connected source in one widget; the hover card lists them all (also config providers) and holds the Sources list. |
 | `agent-quota/claude` — *Claude quota* | Claude 5h/7d usage. |
 | `agent-quota/agy` — *Antigravity (agy) quota* | agy pools. |
-| `agent-quota/codex`, `/copilot`, `/kimi`, `/zai`, `/minimax`, `/ollama`, `/synthetic`, `/opencode-go` — *… quota* | That subscription's windows. |
+| `agent-quota/codex`, `/grok`, `/copilot`, `/kimi`, `/zai`, `/minimax`, `/ollama`, `/synthetic`, `/opencode-go` — *… quota* | That subscription's windows. |
 | `agent-quota/credit` — *OpenGateway credit* | OpenGateway balance. |
 | `agent-quota/openrouter` — *OpenRouter credit* | OpenRouter balance. |
 
@@ -185,7 +187,7 @@ The `graph` style keeps one point per poll, up to 120. The widget text names the
 }
 ```
 
-- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `copilot`, `kimi`, `zai`, `minimax`, `ollama`, `synthetic`, `opencode-go`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
+- `enable` — source ids to turn on, like a confirmed Connect: `claude`, `agy`, `codex`, `grok`, `copilot`, `kimi`, `zai`, `minimax`, `ollama`, `synthetic`, `opencode-go`, `opengateway`, `openrouter`, `deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`, or a `providers[].id`. A `providers` entry whose id is one of the six credit ids added in 0.10.0 (`deepseek`, `moonshot`, `siliconflow`, `ppio`, `novita`, `vercel-ai-gateway`) is skipped with a warning, and while it exists its `enable`, `extra_env` and `key_command` for that id are ignored (only when they are in the same config file as the entry); rename the entry, and remove or rename that id in `enable`, `extra_env` and `key_command` too, because they then refer to the built-in source. An entry with a subscription id such as `kimi` is not skipped: see below. Case does not matter. A Disconnect in the card still wins.
 - `disable` — ids (same set) that stay off whatever is clicked or enabled (e.g. `["agy"]`: `agy` is never run). A source that is off is not read, run or asked; it is only shown as *Off in config.json* when found.
 - `key_command` — per provider id, a command (a list of arguments, run without a shell; use absolute paths) whose first word of output is the key: 1Password, `pass`, `security find-generic-password -w …`. For a subscription id it runs only once that source is connected.
 - `key_files` — extra files with `export NAME=value` / `NAME=value` lines, searched last for credit providers (for the API-key subscriptions, Kimi Code to OpenCode Go, the stored key comes after them). Paths must be absolute or start with `~/` (on Windows also `~\` or `C:\...`).
@@ -252,6 +254,7 @@ Codex errors are reduced to fixed wording: "authentication required" (no ChatGPT
 | Source | Credential | Asks |
 | - | - | - |
 | Codex | none read by the plugin: `codex app-server` (stdio JSON-RPC: `initialize`, `account/rateLimits/read`) uses the CLI's own login; stopped after the answer (20 s limit; also on unload and Disconnect) | the Codex CLI, which calls OpenAI |
+| Grok | none read by the plugin: `grok usage --json` uses the Grok CLI's own login | the Grok CLI (`grok`), which calls xAI |
 | GitHub Copilot | none read by the plugin: `gh api --hostname github.com /copilot_internal/user` uses the GitHub CLI's own login | the GitHub CLI (`gh`), which calls GitHub |
 | Kimi Code | the API key | `GET https://api.kimi.com/coding/v1/usages` |
 | Z.ai GLM Coding Plan | the API key | `GET https://api.z.ai/api/monitor/usage/quota/limit` |

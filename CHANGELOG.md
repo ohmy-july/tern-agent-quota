@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Grok** subscription source (`grok`, `agent-quota/grok` widget): runs `grok usage --json` every 5 minutes (or inside WSL through `wsl.exe` when Windows has no `grok` and the WSL fallback is on) without reading Grok's login. Parses `status`, `plan`, `period`, `usedPercent`, `resetsAt` and `partialFailure`.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added

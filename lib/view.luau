@@ -1107,6 +1107,8 @@ do
 				return "gh not found", "warn"
 			elseif id == "codex" then
 				return "codex not found", "warn"
+			elseif id == "grok" then
+				return "grok not found", "warn"
 			end
 			return "No login found", "warn"
 		end
@@ -1263,8 +1265,8 @@ do
 				table.insert(rows, {
 					id = "src-wsl-ask",
 					label = if rt.wsl_configured ~= nil
-						then clip("Runs claude, agy, codex and gh under \\\\wsl.localhost\\" .. (rt.wsl_cfg_distro or "") .. " with wsl.exe when Windows has none; this may start that distro.")
-						else "Probes the usual distros under \\\\wsl.localhost (may start one) to find a home with a CLI or login. Once on, claude, agy, codex and gh run there with wsl.exe when Windows has none.",
+						then clip("Runs claude, agy, codex, gh and grok under \\\\wsl.localhost\\" .. (rt.wsl_cfg_distro or "") .. " with wsl.exe when Windows has none; this may start that distro.")
+						else "Probes the usual distros under \\\\wsl.localhost (may start one) to find a home with a CLI or login. Once on, claude, agy, codex, gh and grok run there with wsl.exe when Windows has none.",
 					text = " ",
 					tone = "src-ask",
 					actions = { { id = "confirm", label = "Confirm" }, { id = "cancel", label = "Cancel" } },
