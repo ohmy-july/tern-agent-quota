@@ -223,6 +223,7 @@ local CLAUDE_AUTH_ARGS = { "auth", "status" }
 local AGY_JSON_ARGS = { "usage", "--json" }
 local AGY_ARGS = { "--print", "/usage", "--output-format", "text" }
 local COPILOT_ARGS = { "api", "--hostname", "github.com", "/copilot_internal/user" }
+local GROK_ARGS = { "usage", "--json" }
 
 -- Optional user config: the plugin's data dir (survives reinstalls), then the plugin dir. The first one found
 -- gives the settings; the `enable`/`disable` lists of both are merged (see gate.scan).
@@ -903,7 +904,7 @@ local function split_tabs(line: string): { string }
 end
 
 env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST, env.CLAUDE_LIMITS_TIMEOUT_MS = CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST, CLAUDE_LIMITS_TIMEOUT_MS
-env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS = AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS
+env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS, env.GROK_ARGS = AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS, GROK_ARGS
 env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.CREDIT_BACKOFF_MAX_MS, env.CUSTOM_POLL_MS = AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, CREDIT_BACKOFF_MAX_MS, CUSTOM_POLL_MS
 env.cut_bytes, env.days_from_civil, env.decode_json_safe, env.DETECT_MS, env.detected, env.DISPLAY_KV_KEY, env.env_nonempty, env.FETCH_TIMEOUT_MS, env.format_countdown, env.gate, env.home_dir, env.kv_api_key = cut_bytes, days_from_civil, decode_json_safe, DETECT_MS, detected, DISPLAY_KV_KEY, env_nonempty, FETCH_TIMEOUT_MS, format_countdown, gate, home_dir, kv_api_key
 env.kv_get, env.kv_set, env.latest, env.links, env.MANUAL_REFRESH_MIN_MS, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls, env.read_file_safe, env.refresh_quota_blocks = kv_get, kv_set, latest, links, MANUAL_REFRESH_MIN_MS, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls, read_file_safe, refresh_quota_blocks

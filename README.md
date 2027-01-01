@@ -67,8 +67,8 @@ You can also turn sources on in [`config.json`](docs/reference.md#%EF%B8%8F-conf
 
 | Subscriptions | API credit |
 | - | - |
-| Kimi Code | DeepSeek |
-| Z.ai GLM Coding Plan | Moonshot (Kimi API) |
+| Grok (`grok`) | DeepSeek |
+| Kimi Code | Moonshot (Kimi API) |
 | MiniMax Coding/Token Plan | SiliconFlow |
 | Ollama Cloud | PPIO |
 | Synthetic | Novita AI |
@@ -82,7 +82,7 @@ A source missing from the list? See [what each one needs to be found](docs/refer
 ## 🔐 What it reads and sends
 
 - **Before you connect**, the plugin only checks which CLIs and login files exist and which API keys are set (it reads your shell files and `key_files` for the names). Nothing is sent. The only program that can run is `realpath`, for a symlinked file.
-- **Claude, Codex, Copilot and Antigravity** are asked by running their official CLIs (`claude`, `codex`, `gh`, `agy`). The plugin never reads their tokens or the macOS Keychain. The CLIs run every 5 minutes while connected; the Codex CLI **may renew its own login and writes its usual state under `~/.codex`**.
+- **Claude, Codex, Grok, Copilot and Antigravity** are asked by running their official CLIs (`claude`, `codex`, `grok`, `gh`, `agy`). The plugin never reads their tokens or the macOS Keychain. The CLIs run every 5 minutes while connected; the Codex CLI **may renew its own login and writes its usual state under `~/.codex`**.
 - **API keys** go only in request headers to that provider's host. The plugin never logs, shows or writes them to disk. Exception: a custom `header` you configure is sent again if that endpoint redirects ([warning](docs/reference.md#%EF%B8%8F-configuration)).
 - **Disconnect** stops a source at once and deletes its saved numbers.
 

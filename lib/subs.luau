@@ -557,6 +557,144 @@ local function fetch_copilot(_key: string?, done: (SubOutcome) -> ())
 	end
 end
 
+-- --- Grok: `grok usage --json` ---
+
+local function grok_period(raw: any): (string, number?)
+	if type(raw) ~= "string" then
+		return "Quota", nil
+	end
+	local p = string.lower(trim(raw))
+	if p == "" then
+		return "Quota", nil
+	elseif p == "weekly" or p == "week" or p == "7d" then
+		return "7d", 7 * 86400 * 1000
+	elseif p == "daily" or p == "day" or p == "24h" or p == "1d" then
+		return "24h", 86400 * 1000
+	elseif p == "monthly" or p == "month" or p == "30d" then
+		return "Monthly", nil
+	elseif p == "hourly" or p == "hour" or p == "1h" then
+		return "1h", 3600 * 1000
+	elseif p == "5h" or p == "session" or p == "five_hour" then
+		return "5h", 5 * 3600 * 1000
+	end
+	local h = string.match(p, "^(%d+)h$")
+	if h then
+		local n = tonumber(h)
+		if n and n > 0 then
+			return window_label_for_mins(n * 60), n * 3600 * 1000
+		end
+	end
+	local d = string.match(p, "^(%d+)d$")
+	if d then
+		local n = tonumber(d)
+		if n and n > 0 then
+			return window_label_for_mins(n * 1440), n * 86400 * 1000
+		end
+	end
+	return string.sub(trim(raw), 1, 20), nil
+end
+
+local function parse_grok(body: any): SubOutcome
+	if type(body) ~= "table" or type(body.status) ~= "string" then
+		return { kind = "error", err = "unexpected response shape" }
+	end
+	local status = string.lower(trim(body.status))
+	if status ~= "ok" then
+		if status == "unauthenticated" or status == "unauthorized" or status == "logged_out" or status == "not_logged_in" then
+			return { kind = "expired", err = "Grok CLI not logged in" }
+		end
+		if status == "no_plan" or status == "no_subscription" then
+			return { kind = "none", soft = true, err = "no Grok subscription" }
+		end
+		return { kind = "error", err = "grok usage status: " .. string.sub(status, 1, 32) }
+	end
+	if body.partialFailure ~= nil and body.partialFailure ~= false and body.partialFailure ~= "" then
+		return { kind = "error", err = "grok usage partial failure", transient = true }
+	end
+	local used = num(body.usedPercent)
+	if used == nil then
+		return { kind = "none", soft = true, err = "response missing usedPercent" }
+	end
+	local label, len_ms = grok_period(body.period)
+	local reset_ms = time_ms(body.resetsAt)
+	local plan = if type(body.plan) == "string" and trim(body.plan) ~= "" then trim(body.plan) else nil
+	return {
+		kind = "ok",
+		windows = { pct_window(label, used, reset_ms, len_ms, true) },
+		plan = plan,
+	}
+end
+
+local function grok_cli_error(res: any): SubOutcome
+	if res.timed_out then
+		return { kind = "error", err = "grok usage timed out", transient = true }
+	end
+	local body = decode_json_safe(res.stdout or "")
+	if type(body) == "table" and type(body.status) == "string" then
+		local parsed = parse_grok(body)
+		if parsed.kind ~= "ok" then
+			return parsed
+		end
+	end
+	-- grok's own wording is matched, never shown or logged.
+	local text = string.lower((res.stderr or "") .. "\n" .. (res.stdout or ""))
+	if
+		string.find(text, "not logged in", 1, true)
+		or string.find(text, "login required", 1, true)
+		or string.find(text, "please log in", 1, true)
+		or string.find(text, "unauthenticated", 1, true)
+		or string.find(text, "unauthorized", 1, true)
+		or string.find(text, "http 401", 1, true)
+	then
+		return { kind = "expired", err = "Grok CLI not logged in" }
+	end
+	if
+		string.find(text, "rate limit", 1, true)
+		or string.find(text, "too many requests", 1, true)
+		or string.find(text, "http 429", 1, true)
+		or string.find(text, "timed out", 1, true)
+		or string.find(text, "connection refused", 1, true)
+		or string.find(text, "connection reset", 1, true)
+		or string.find(text, "no such host", 1, true)
+		or string.find(text, "network is unreachable", 1, true)
+		or string.find(text, "temporary failure", 1, true)
+		or string.find(text, "http 5", 1, true)
+	then
+		return { kind = "error", err = "grok usage network or server error", transient = true }
+	end
+	return { kind = "error", err = "grok usage failed (status " .. tostring(res.status) .. ")" }
+end
+
+local function fetch_grok(_key: string?, done: (SubOutcome) -> ())
+	local argv, from_wsl = wslcli.grok()
+	if not argv then
+		done({ kind = "none" })
+		return
+	end
+	local function finish(out: SubOutcome)
+		if from_wsl then
+			out.wsl = true
+		end
+		done(out)
+	end
+	local ok = pcall(tern.process.run, argv, { timeout_ms = FETCH_TIMEOUT_MS, cwd = home_dir() }, function(res)
+		if res.timed_out or res.status ~= 0 then
+			finish(grok_cli_error(res))
+			return
+		end
+		local body = decode_json_safe(res.stdout or "")
+		if body == nil then
+			finish({ kind = "error", err = "response is not JSON" })
+			return
+		end
+		local ok_parse, parsed = pcall(parse_grok, body)
+		finish(if ok_parse then parsed else { kind = "error", err = "unexpected response shape" })
+	end)
+	if not ok then
+		finish({ kind = "error", err = "could not start grok" })
+	end
+end
+
 -- --- Kimi Code: api.kimi.com/coding/v1/usages with a Kimi Code API key ---
 
 local function kimi_window_label(w: any): string?
@@ -924,6 +1062,18 @@ SUB_PROVIDERS = ({
 		fetch = fetch_codex,
 		does = "Runs `codex app-server` every 5 min to read your rate limits; the CLI may renew its login and writes under ~/.codex (in WSL through wsl.exe when Windows has no login).",
 		login_hint = "Sign in again with `codex login`, then refresh.",
+	},
+	{
+		id = "grok",
+		name = "Grok",
+		logo = "grok",
+		icon = "provider-xai",
+		detect = function(): boolean
+			return wslcli.grok() ~= nil
+		end,
+		fetch = fetch_grok,
+		does = "Runs `grok usage --json` every 5 min and reads its output (in WSL through wsl.exe when Windows has no grok). The plugin sends nothing itself.",
+		login_hint = "Sign in again with `grok`, then refresh.",
 	},
 	{
 		id = "copilot",

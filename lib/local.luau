@@ -29,7 +29,7 @@ type AgySample = {
 }
 return function(env: any)
 local CLAUDE_LIMITS_ARGS, CLAUDE_LIMITS_REQUEST, CLAUDE_LIMITS_TIMEOUT_MS = env.CLAUDE_LIMITS_ARGS, env.CLAUDE_LIMITS_REQUEST, env.CLAUDE_LIMITS_TIMEOUT_MS
-local AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS = env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS
+local AGY_JSON_ARGS, AGY_JSON_TIMEOUT_MS, GROK_ARGS = env.AGY_JSON_ARGS, env.AGY_JSON_TIMEOUT_MS, env.GROK_ARGS
 local AGY_ARGS, AGY_POLL_MS, AGY_TIMEOUT_MS, cancel_timer, clamp, CLAUDE_ARGS, CLAUDE_AUTH_ARGS, CLAUDE_AUTH_TIMEOUT_MS, CLAUDE_BACKOFF_MAX_MS, CLAUDE_POLL_MS, CLAUDE_TIMEOUT_MS, COPILOT_ARGS, days_from_civil, decode_json_safe, detected = env.AGY_ARGS, env.AGY_POLL_MS, env.AGY_TIMEOUT_MS, env.cancel_timer, env.clamp, env.CLAUDE_ARGS, env.CLAUDE_AUTH_ARGS, env.CLAUDE_AUTH_TIMEOUT_MS, env.CLAUDE_BACKOFF_MAX_MS, env.CLAUDE_POLL_MS, env.CLAUDE_TIMEOUT_MS, env.COPILOT_ARGS, env.days_from_civil, env.decode_json_safe, env.detected
 local env_nonempty, gate, home_dir, kv_get, kv_set, latest, links, native_path, now_epoch_ms, parse_iso_ms, PLATFORM, polls = env.env_nonempty, env.gate, env.home_dir, env.kv_get, env.kv_set, env.latest, env.links, env.native_path, env.now_epoch_ms, env.parse_iso_ms, env.PLATFORM, env.polls
 local refresh_quota_blocks, refresh_ui, rt, split_tabs, trim, warn_once, WSL_GH_HOSTS_REL, wsl_path, wsl_root_for = env.refresh_quota_blocks, env.refresh_ui, env.rt, env.split_tabs, env.trim, env.warn_once, env.WSL_GH_HOSTS_REL, env.wsl_path, env.wsl_root_for
@@ -675,7 +675,7 @@ local WSL_DISTRO_NAMES = {
 	"Ubuntu", "Ubuntu-24.04", "Ubuntu-22.04", "Ubuntu-20.04", "Debian", "kali-linux",
 	"openSUSE-Tumbleweed", "openSUSE-Leap-15.6", "archlinux", "FedoraLinux-42",
 }
-local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.local/bin/claude", WSL_GH_HOSTS_REL, "/.codex/auth.json", "/.local/bin/agy" }
+local WSL_LOGIN_RELS = { "/.claude/.credentials.json", "/.local/bin/claude", WSL_GH_HOSTS_REL, "/.codex/auth.json", "/.local/bin/agy", "/.local/bin/grok" }
 local function wsl_discover(): ({ distro: string, home: string }?, string?)
 	local hits: { { distro: string, home: string } } = {}
 	for _, d in ipairs(WSL_DISTRO_NAMES) do
@@ -881,6 +881,10 @@ end
 
 function wslcli.copilot(): ({ string }?, boolean, boolean)
 	return wslcli.cmd("gh", "copilot", COPILOT_ARGS)
+end
+
+function wslcli.grok(): ({ string }?, boolean, boolean)
+	return wslcli.cmd("grok", "grok", GROK_ARGS)
 end
 
 -- What runs `agy`: the Windows binary, else (WSL fallback on) the one in the WSL home. Second value: it is the WSL one.

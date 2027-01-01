@@ -17,7 +17,7 @@ local sub_state, TICK_MS, toggle_display, warn_once = env.sub_state, env.TICK_MS
 
 tern.chrome.widget("agents", {
 	name = "Agent quota",
-	description = "Every detected source: Claude, Antigravity (agy), Codex, Copilot, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
+	description = "Every detected source: Claude, Antigravity (agy), Codex, Grok, Copilot, Kimi Code, Z.ai, MiniMax, Ollama Cloud, Synthetic, OpenCode Go and credit-balance providers",
 	icon = "gauge",
 	styles = { "bar", "ring", "graph", "text" },
 	render = function()
